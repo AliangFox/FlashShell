@@ -174,6 +174,13 @@ func (c *logStatsClient) indexNamesForWindow(from, to time.Time) []string {
 //     没有任何候选索引的窗口直接跳过（例如本月中尚未到来的日期）。
 //   - 索引清单不可用（直连 ES 不通/索引名不带日期）时，退回原来的逐窗查询。
 func (c *logStatsClient) scanRanges(ctx context.Context, pattern string, windows [][2]time.Time) []logStatsScanRange {
+	return c.scanRangesWithLimit(ctx, pattern, windows, logStatsMaxIndicesPerScan)
+}
+
+func (c *logStatsClient) scanRangesWithLimit(ctx context.Context, pattern string, windows [][2]time.Time, maxIndices int) []logStatsScanRange {
+	if maxIndices <= 0 {
+		maxIndices = logStatsMaxIndicesPerScan
+	}
 	if len(windows) == 0 {
 		return nil
 	}
@@ -214,7 +221,7 @@ func (c *logStatsClient) scanRanges(ctx context.Context, pattern string, windows
 				added = append(added, n)
 			}
 		}
-		if len(curNames) > 0 && len(curSet)+len(added) > logStatsMaxIndicesPerScan {
+		if len(curNames) > 0 && len(curSet)+len(added) > maxIndices {
 			flush()
 			added = append(added[:0], names...)
 		}

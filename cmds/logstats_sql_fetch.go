@@ -28,8 +28,12 @@ const (
 	sqlTraceWindowGap  = 2 * time.Minute
 	sqlTraceWindowPad  = 10 * time.Second
 	sqlTraceWindowSize = 16
-	sqlMetaGroupSpan   = 72 * time.Hour
-	sqlMGetChunk       = 200
+	sqlMetaGroupSpan = 72 * time.Hour
+	// Preparing 查询带 Painless script_fields 扫描长正文（约 156KB/条），单次跨太多天索引易触发 ES 75s 响应头超时；
+	// 按 3 天切片且单批最多 5 个索引分批查，既快又稳。
+	sqlPreparingChunkSpan  = 72 * time.Hour
+	sqlPreparingMaxIndices = 5
+	sqlMGetChunk           = 200
 	// 日志采集单行上限 512KB；观测到落盘长度为 524287/524288。
 	sqlParamsTruncatedLen = 512*1024 - 64
 )
@@ -363,7 +367,11 @@ func parseSQLParamsInfo(info string) (msgLen int, prefix string, ok bool) {
 // scanSQLPreparing 只下载 Preparing 的日志头与行数，不再拉取完整的占位符长正文。
 func (c *logStatsClient) scanSQLPreparing(ctx context.Context, index, prepQuery string) ([]logStatsHit, error) {
 	var out []logStatsHit
-	ranges := c.scanRanges(ctx, index, logStatsWindows(c.spec.From, c.spec.To, c.spec.Chunk))
+	chunk := c.spec.Chunk
+	if chunk <= 0 || chunk > sqlPreparingChunkSpan {
+		chunk = sqlPreparingChunkSpan
+	}
+	ranges := c.scanRangesWithLimit(ctx, index, logStatsWindows(c.spec.From, c.spec.To, chunk), sqlPreparingMaxIndices)
 	for _, rg := range ranges {
 		query := c.buildQueryForQuery(rg.From, rg.To, prepQuery)
 		_, err := c.scanCompactFor(ctx, rg.Index, query, sqlPreparingMetaScript, func(ch logStatsCompactHit) bool {
