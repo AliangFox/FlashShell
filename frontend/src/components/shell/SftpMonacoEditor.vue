@@ -19,6 +19,7 @@ export default {
     let editor = null
     let monaco = null
     let applying = false
+    let disposed = false
 
     const themeFromDom = () => {
       const root = document.documentElement
@@ -37,9 +38,10 @@ export default {
     }
 
     const mountEditor = async () => {
-      if (!hostRef.value || editor) return
+      if (disposed || !hostRef.value || editor) return
       setupMonacoEnvironment()
       monaco = await import('monaco-editor')
+      if (disposed || !hostRef.value) return
       // 未打包独立 ts/css/html 语言服务 worker 时，关闭后台语义校验，保留全部语法高亮与编辑能力
       monaco.languages.typescript?.typescriptDefaults?.setDiagnosticsOptions({
         noSemanticValidation: true,
@@ -54,7 +56,7 @@ export default {
       monaco.languages.css?.cssDefaults?.setOptions({ validate: false })
       monaco.languages.css?.scssDefaults?.setOptions({ validate: false })
       monaco.languages.css?.lessDefaults?.setOptions({ validate: false })
-      if (!hostRef.value) return
+      if (disposed || !hostRef.value) return
       editor = monaco.editor.create(hostRef.value, {
         value: props.modelValue || '',
         language: monacoLanguageFromPath(props.path),
@@ -82,9 +84,16 @@ export default {
     })
 
     onBeforeUnmount(() => {
+      disposed = true
       if (editor) {
+        const model = editor.getModel?.()
         editor.dispose()
         editor = null
+        try {
+          model?.dispose?.()
+        } catch {
+          // ignore
+        }
       }
     })
 

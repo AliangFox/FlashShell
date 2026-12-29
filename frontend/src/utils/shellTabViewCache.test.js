@@ -7,6 +7,10 @@ import {
   shouldReplaceMonitorCache,
   canRestoreSftpBrowseView,
   shouldSilentSftpRefresh,
+  setLruMapEntry,
+  touchLruMapEntry,
+  pruneMapByAliveKeys,
+  trimTransferRecords,
 } from './shellTabViewCache.js'
 
 const usefulA = {
@@ -129,4 +133,29 @@ test('sftp silent refresh only when restored tree and path unchanged', () => {
     target: '/root/app',
     treeHasNodes: true,
   }), false)
+})
+
+test('LRU map helpers evict oldest and refresh on touch', () => {
+  const m = new Map()
+  setLruMapEntry(m, 'a', 1, 2)
+  setLruMapEntry(m, 'b', 2, 2)
+  assert.equal(touchLruMapEntry(m, 'a'), 1)
+  setLruMapEntry(m, 'c', 3, 2)
+  assert.deepEqual([...m.keys()], ['a', 'c'])
+
+  assert.equal(pruneMapByAliveKeys(m, ['c']), 1)
+  assert.deepEqual([...m.keys()], ['c'])
+})
+
+test('trimTransferRecords keeps all active tasks and caps finished ones', () => {
+  const list = [
+    { id: '1', status: 'running' },
+    { id: '2', status: 'done' },
+    { id: '3', status: 'paused' },
+    { id: '4', status: 'error' },
+    { id: '5', status: 'done' },
+    { id: '6', status: 'queued' },
+  ]
+  const trimmed = trimTransferRecords(list, 2)
+  assert.deepEqual(trimmed.map((r) => r.id), ['1', '2', '3', '4', '6'])
 })

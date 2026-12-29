@@ -1097,14 +1097,24 @@ export default {
       webglAddon = null
     }
 
+    /** 切后台/隐藏时安全释放 WebGL 上下文与纹理图集（IOSurface），先取消在途 rAF 避免渲染器空引用 */
+    const releaseWebglSafely = () => {
+      if (!webglAddon) return
+      if (term.value) cancelPendingRenderFrames(term.value)
+      disposeWebglAddon()
+    }
+
     /** 尝试启用 WebGL；按需动态加载 addon，失败则保持默认 canvas 渲染 */
     const tryEnableWebgl = async (terminal) => {
       disposeWebglAddon()
-      if (!shellUseWebgl || !terminal) return
+      if (!shellUseWebgl || !terminal || (typeof document !== 'undefined' && document.hidden)) return
       try {
         const { WebglAddon } = await import('xterm-addon-webgl')
         if (
           !shellUseWebgl ||
+          (typeof document !== 'undefined' && document.hidden) ||
+          !props.active ||
+          !props.viewVisible ||
           term.value !== terminal ||
           !terminal.element ||
           !terminal.element.isConnected ||
@@ -1217,12 +1227,13 @@ export default {
     const shouldHibernate = () =>
       shellTabHibernate && !props.active && !props.inSplit
 
-    /** 轻量休眠：停 fit / 卸 writer；可选销毁 xterm，缓冲保留供 wake 回放 */
+    /** 轻量休眠：停 fit / 卸 writer / 释放 WebGL 显存；可选销毁 xterm，缓冲保留供 wake 回放 */
     const enterHibernateLight = () => {
       clearFitTimers()
       clearCwdSyncTimer()
       teardownObservers()
       detachWriter()
+      releaseWebglSafely()
       notifyShellTerminalBlur()
     }
 
@@ -1706,6 +1717,9 @@ export default {
       }
       ensureWriter()
       setupObservers()
+      if (term.value && shellUseWebgl && !webglAddon && !document.hidden) {
+        void tryEnableWebgl(term.value)
+      }
       if (!props.suppressResizeObserverFit) {
         if (props.connected) fitAndResize()
         else scheduleFit()
@@ -1763,11 +1777,12 @@ export default {
 
     watch(() => props.viewVisible, async (visible) => {
       if (!visible) {
-        // 仅隐藏：保留 xterm，避免回首页/任务模式时销毁→回放把协议应答灌进输入
-        // （省内存模式会卸载整个工作区；此处不做 hibernate dispose）
+        // 仅隐藏：保留 xterm，避免回首页/任务模式时销毁→回放把协议应答灌进输入；
+        // 但释放 WebGL 上下文与字形纹理图集以回收 GPU/IOSurface 内存。
         clearHibernateTimer()
         clearFitTimers()
         teardownObservers()
+        releaseWebglSafely()
         notifyShellTerminalBlur()
         return
       }
@@ -1840,6 +1855,16 @@ export default {
       emit('reconnect', props.machineName)
     }
 
+    const onDocumentVisibilityChange = () => {
+      if (document.hidden) {
+        releaseWebglSafely()
+        return
+      }
+      if (initialized && term.value && props.active && props.viewVisible && shellUseWebgl && !webglAddon) {
+        void tryEnableWebgl(term.value)
+      }
+    }
+
     onMounted(() => {
       ensureShellAsciiInputListeners()
       setShellOutputSessionActive(props.machineName, props.active)
@@ -1848,6 +1873,7 @@ export default {
       })
       offThemeChanged = EventsOn('theme:changed', onThemeChanged)
       offSystemSettingsChanged = EventsOn('system-settings:changed', onSystemSettingsChanged)
+      document.addEventListener('visibilitychange', onDocumentVisibilityChange)
       window.addEventListener('click', hideContextMenu)
       window.addEventListener('blur', hideContextMenu)
       window.addEventListener('keydown', onDisconnectedEnterKey, true)
@@ -1858,6 +1884,7 @@ export default {
       notifyShellTerminalBlur()
       offThemeChanged?.()
       offSystemSettingsChanged?.()
+      document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
       window.removeEventListener('click', hideContextMenu)
       window.removeEventListener('blur', hideContextMenu)
       window.removeEventListener('keydown', onDisconnectedEnterKey, true)

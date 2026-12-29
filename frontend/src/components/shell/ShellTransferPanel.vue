@@ -105,8 +105,10 @@ import { ElMessage } from 'element-plus'
 import { FolderOpened, Delete, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import * as App from '../../../wailsjs/go/app/App'
 import { EventsOn } from '../../../wailsjs/runtime/runtime'
+import { trimTransferRecords } from '../../utils/shellTabViewCache'
 
 const POPOVER_WIDTH = 380
+const MAX_FINISHED_TRANSFER_RECORDS = 100
 
 export default {
   name: 'ShellTransferPanel',
@@ -232,6 +234,9 @@ export default {
       } else {
         records.value.unshift(rec)
       }
+      if (records.value.length > MAX_FINISHED_TRANSFER_RECORDS) {
+        records.value = trimTransferRecords(records.value, MAX_FINISHED_TRANSFER_RECORDS)
+      }
     }
 
     const callGo = async (name, ...args) => {
@@ -249,7 +254,7 @@ export default {
     const load = async () => {
       try {
         const list = await App.ListShellTransfers()
-        records.value = list || []
+        records.value = trimTransferRecords(list || [], MAX_FINISHED_TRANSFER_RECORDS)
       } catch {
         records.value = []
       }

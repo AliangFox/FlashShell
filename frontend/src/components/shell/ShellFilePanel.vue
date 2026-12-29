@@ -507,6 +507,7 @@ import {
 import {
   canRestoreSftpBrowseView,
   shouldSilentSftpRefresh,
+  pruneMapByAliveKeys,
 } from '../../utils/shellTabViewCache'
 
 export default {
@@ -515,6 +516,7 @@ export default {
   props: {
     machineName: { type: String, default: '' },
     cwdHint: { type: String, default: '' },
+    viewVisible: { type: Boolean, default: true },
     searchVisible: { type: Boolean, default: false },
     searchQuery: { type: String, default: '' },
     matchSummary: { type: String, default: '' },
@@ -1487,6 +1489,7 @@ export default {
 
     const calibrateList = async () => {
       if (!props.machineName || !expanded.value || !cwd.value) return
+      if (!props.viewVisible || (typeof document !== 'undefined' && document.hidden)) return
       try {
         entries.value = await listDir(cwd.value)
         error.value = ''
@@ -2462,10 +2465,22 @@ export default {
       offSystemSettings = null
     })
 
+    /** 会话关闭后及时释放该机器的 SFTP 目录树与路径缓存 */
+    const pruneCaches = (aliveKeys) => {
+      const alive = aliveKeys instanceof Set ? aliveKeys : new Set(aliveKeys || [])
+      pruneMapByAliveKeys(viewByMachine, alive)
+      for (const mapObj of [expandedByMachine, lastFollowedByMachine, browseCwdByMachine, terminalCwdByMachine]) {
+        for (const key of Object.keys(mapObj)) {
+          if (!alive.has(key)) delete mapObj[key]
+        }
+      }
+    }
+
     expose({
       toggle,
       applyCwdHint,
       startUploads,
+      pruneCaches,
       focusSearch: async () => {
         await nextTick()
         const input = searchInputRef.value

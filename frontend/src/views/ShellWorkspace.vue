@@ -16,6 +16,8 @@
             :configured-host="monitorConfiguredHost"
             :active-connected="monitorConnected"
             :connecting="monitorConnecting"
+            :view-visible="active"
+            :alive-machines="aliveSessionNames"
             @toggle-connection="onToggleConnection"
           />
           <LocalFileTreePanel
@@ -152,6 +154,7 @@
               ref="filePanelRef"
               :machine-name="am"
               :cwd-hint="cwdHints[am] || ''"
+              :view-visible="active"
               :search-visible="searchVisible"
               v-model:search-query="searchQuery"
               :match-summary="searchMatchSummary"
@@ -545,7 +548,12 @@ export default {
       return s.configName || resolveRemoteConfigName(s.machineName)
     })
 
+    const aliveSessionNames = computed(() =>
+      (props.workspaceSessions || []).map((s) => s?.machineName).filter(Boolean),
+    )
+
     const loadTunnels = async () => {
+      if (!props.active || (typeof document !== 'undefined' && document.hidden)) return
       const cfg = activeConfigName.value
       if (!cfg || !activeConnected.value) {
         tunnelStatuses.value = []
@@ -776,15 +784,20 @@ export default {
       })
     }
 
-    watch([activeConfigName, activeConnected], () => {
+    watch([activeConfigName, activeConnected, () => props.active], () => {
       loadTunnels()
     })
+
+    const onTunnelVisibilityChange = () => {
+      if (!document.hidden && props.active) loadTunnels()
+    }
 
     onMounted(() => {
       loadHistory()
       loadSnippetList()
       EventsOn('shell:cwd', onShellCwd)
       EventsOn('shortcuts:changed', onShortcutsChanged)
+      document.addEventListener('visibilitychange', onTunnelVisibilityChange)
       loadTunnels()
       tunnelTimer = setInterval(loadTunnels, 5000)
     })
@@ -792,6 +805,7 @@ export default {
     onUnmounted(() => {
       EventsOff('shell:cwd')
       EventsOff('shortcuts:changed')
+      document.removeEventListener('visibilitychange', onTunnelVisibilityChange)
       if (tunnelTimer) clearInterval(tunnelTimer)
       if (searchQueryTimer != null) {
         clearTimeout(searchQueryTimer)
@@ -1057,6 +1071,7 @@ export default {
       for (const name of Object.keys(sftpCwds)) {
         if (!alive.has(name)) delete sftpCwds[name]
       }
+      filePanelRef.value?.pruneCaches?.(alive)
       for (const s of sessions || []) {
         if (s?.machineName && s.connected && !ptyCwds[s.machineName]) {
           const home = await ensurePtyCwd(s.machineName)
@@ -1326,6 +1341,7 @@ export default {
       focusSplitNeighbor,
       onCommandPaletteInsert,
       sendMappedInput,
+      aliveSessionNames,
       loadTunnels,
     }
   },

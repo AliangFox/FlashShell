@@ -301,6 +301,9 @@ import {
   shouldDiscardMonitorResult,
   shouldKeepCurrentMonitorSnapshot,
   shouldReplaceMonitorCache,
+  setLruMapEntry,
+  touchLruMapEntry,
+  pruneMapByAliveKeys,
 } from '../../utils/shellTabViewCache'
 
 const isAuxMissingError = (msg) => /辅助连接(未建立|不存在)/.test(String(msg || ''))
@@ -321,6 +324,8 @@ export default {
     configuredHost: { type: String, default: '' },
     activeConnected: { type: Boolean, default: false },
     connecting: { type: Boolean, default: false },
+    viewVisible: { type: Boolean, default: true },
+    aliveMachines: { type: Array, default: null },
   },
   emits: ['toggle-connection'],
   setup(props) {
@@ -346,8 +351,9 @@ export default {
     const diskError = ref('')
     let timer = null
     const NET_HISTORY_LEN = 24
-    /** 按会话记住上次监控画面，切 tab 先展示缓存再后台刷新 */
-    const cacheByMachine = Object.create(null)
+    /** 按会话记住上次监控画面（LRU 上限 6 台，防止长期切机导致大数组滞留内存） */
+    const MAX_MONITOR_CACHE = 6
+    const cacheByMachine = new Map()
 
     /** 占用 ≥80% 视为过高，标红提示 */
     const HIGH_USAGE = 80
@@ -392,27 +398,32 @@ export default {
       if (!key) return
       if (!shouldReplaceMonitorCache({
         current: snapshot.value,
-        hasExisting: !!cacheByMachine[key],
+        hasExisting: cacheByMachine.has(key),
       })) return
-      cacheByMachine[key] = {
-        snapshot: snapshot.value,
-        netHistory: netHistory.value.slice(),
-        selectedNetIface: selectedNetIface.value,
-        netIfaces: netIfaces.value.slice(),
-        sysinfo: sysinfo.value,
-        sysinfoError: sysinfoError.value,
-        processList: processList.value.slice(),
-        processError: processError.value,
-        portList: portList.value.slice(),
-        portsError: portsError.value,
-        diskList: diskList.value.slice(),
-        diskError: diskError.value,
-      }
+      setLruMapEntry(
+        cacheByMachine,
+        key,
+        {
+          snapshot: snapshot.value,
+          netHistory: netHistory.value.slice(),
+          selectedNetIface: selectedNetIface.value,
+          netIfaces: netIfaces.value.slice(),
+          sysinfo: sysinfo.value,
+          sysinfoError: sysinfoError.value,
+          processList: processList.value.slice(),
+          processError: processError.value,
+          portList: portList.value.slice(),
+          portsError: portsError.value,
+          diskList: diskList.value.slice(),
+          diskError: diskError.value,
+        },
+        MAX_MONITOR_CACHE,
+      )
     }
 
     const restoreMonitorCache = (name) => {
       const key = String(name || '').trim()
-      const cached = key ? cacheByMachine[key] : null
+      const cached = key ? touchLruMapEntry(cacheByMachine, key) : null
       if (!cached || !hasUsefulSnapshot(cached.snapshot)) return false
       snapshot.value = cached.snapshot
       netHistory.value = cached.netHistory.slice()
@@ -817,6 +828,9 @@ export default {
       }
     }
 
+    const isPageVisible = () =>
+      props.viewVisible && (typeof document === 'undefined' || !document.hidden)
+
     const startTimer = () => {
       stopTimer()
       if (!props.activeMachine) {
@@ -827,9 +841,29 @@ export default {
         resetToZero()
         return
       }
+      if (!isPageVisible()) return
       refresh()
       timer = setInterval(refresh, intervalMs.value)
     }
+
+    const onVisibilityChange = () => {
+      if (!isPageVisible()) {
+        stopTimer()
+        return
+      }
+      if (props.activeMachine && !isIdle()) {
+        startTimer()
+      }
+    }
+
+    watch(() => props.viewVisible, () => {
+      onVisibilityChange()
+    })
+
+    watch(() => props.aliveMachines, (alive) => {
+      if (!Array.isArray(alive)) return
+      pruneMapByAliveKeys(cacheByMachine, alive)
+    })
 
     const onSettingsChanged = (payload) => {
       const next = clampIntervalMs(payload?.shellMonitorIntervalMs)
@@ -884,10 +918,12 @@ export default {
       await loadInterval()
       // 用返回的取消函数解绑，避免 EventsOff 清掉其它组件（如 ShellTerminal）的同名监听
       offSystemSettingsChanged = EventsOn('system-settings:changed', onSettingsChanged)
+      document.addEventListener('visibilitychange', onVisibilityChange)
       startTimer()
     })
     onUnmounted(() => {
       stopTimer()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       offSystemSettingsChanged?.()
       offSystemSettingsChanged = null
     })

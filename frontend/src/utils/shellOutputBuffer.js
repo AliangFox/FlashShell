@@ -1,7 +1,7 @@
 import {
   SHELL_OUTPUT_BUFFER_ACTIVE_MAX,
   SHELL_OUTPUT_BUFFER_BACKGROUND_MAX,
-} from '../constants/shellMemory'
+} from '../constants/shellMemory.js'
 
 /** @type {Map<string, { bytes: number, items: Array<{ type: string, content: string | Uint8Array }>, replayedCount: number }>} */
 const buffers = new Map()
@@ -29,6 +29,11 @@ const WRITE_QUEUE_PENDING_MAX_BYTES = 512 * 1024
 /** 写队列积压条目上限（辅助背压） */
 const WRITE_QUEUE_PENDING_MAX_ITEMS = 64
 
+/** 持久缓冲分片压缩阈值：零散小 chunk 超过该数量时按段合并，降低小对象数与 GC 压力 */
+const BUFFER_COMPACT_ITEM_THRESHOLD = 256
+/** 合并后单块上限：避免合并成一整块导致 trimBuffer 一次丢弃过多历史 */
+const BUFFER_COMPACT_CHUNK_MAX = 64 * 1024
+
 function getMaxBufferBytes(machineName) {
   return activeSessions.has(machineName)
     ? SHELL_OUTPUT_BUFFER_ACTIVE_MAX
@@ -39,7 +44,19 @@ export function setShellOutputSessionActive(machineName, active) {
   if (!machineName) return
   if (active) activeSessions.add(machineName)
   else activeSessions.delete(machineName)
-  trimBuffer(getBuffer(machineName), machineName)
+  const buf = buffers.get(machineName)
+  if (buf) trimBuffer(buf, machineName)
+}
+
+export function getShellOutputBufferStats(machineName) {
+  const buf = buffers.get(machineName)
+  if (!buf) return { exists: false, bytes: 0, items: 0, replayedCount: 0 }
+  return {
+    exists: true,
+    bytes: buf.bytes,
+    items: buf.items.length,
+    replayedCount: buf.replayedCount,
+  }
 }
 
 function getBuffer(machineName) {
@@ -73,13 +90,52 @@ function estimateSize(type, content) {
   return (content?.length || 0) * 2
 }
 
+function compactDataSlice(items, start, end) {
+  const out = []
+  let dataBatch = []
+  let batchBytes = 0
+  const flush = () => {
+    if (!dataBatch.length) return
+    const merged = dataBatch.length === 1 ? dataBatch[0] : concatUint8(dataBatch)
+    dataBatch = []
+    batchBytes = 0
+    out.push({ type: 'data', content: merged })
+  }
+  for (let i = start; i < end; i++) {
+    const item = items[i]
+    if (item.type === 'data' && item.content instanceof Uint8Array) {
+      if (batchBytes > 0 && batchBytes + item.content.byteLength > BUFFER_COMPACT_CHUNK_MAX) {
+        flush()
+      }
+      dataBatch.push(item.content)
+      batchBytes += item.content.byteLength
+      continue
+    }
+    flush()
+    out.push(item)
+  }
+  flush()
+  return out
+}
+
+function compactBuffer(buf) {
+  if (!buf || buf.items.length <= BUFFER_COMPACT_ITEM_THRESHOLD) return
+  const split = Math.max(0, Math.min(buf.replayedCount || 0, buf.items.length))
+  const head = compactDataSlice(buf.items, 0, split)
+  const tail = compactDataSlice(buf.items, split, buf.items.length)
+  buf.items = head.concat(tail)
+  buf.replayedCount = head.length
+}
+
 function trimBuffer(buf, machineName) {
   const maxBytes = getMaxBufferBytes(machineName)
   while (buf.bytes > maxBytes && buf.items.length > 0) {
     const removed = buf.items.shift()
     buf.bytes -= estimateSize(removed.type, removed.content)
+    if (buf.bytes < 0) buf.bytes = 0
     if (buf.replayedCount > 0) buf.replayedCount -= 1
   }
+  compactBuffer(buf)
 }
 
 function writeBufferItem(writer, item) {

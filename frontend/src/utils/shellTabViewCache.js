@@ -55,3 +55,63 @@ export function canRestoreSftpBrowseView(cached) {
 export function shouldSilentSftpRefresh({ restored, cwd, target, treeHasNodes }) {
   return !!(restored && treeHasNodes && cwd && target && cwd === target)
 }
+
+/** 写入 LRU Map 并在超出 maxSize 时淘汰最久未使用的条目 */
+export function setLruMapEntry(map, key, value, maxSize = 6) {
+  if (!map || !key) return
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  const limit = Math.max(1, Number(maxSize) || 1)
+  while (map.size > limit) {
+    const oldestKey = map.keys().next().value
+    map.delete(oldestKey)
+  }
+}
+
+/** 命中 LRU Map 时刷新该 key 的活跃顺序 */
+export function touchLruMapEntry(map, key) {
+  if (!map || !key || !map.has(key)) return undefined
+  const value = map.get(key)
+  map.delete(key)
+  map.set(key, value)
+  return value
+}
+
+/** 按当前存活会话集合清理已关闭会话的缓存 */
+export function pruneMapByAliveKeys(map, aliveKeys) {
+  if (!map || !map.size) return 0
+  const alive = aliveKeys instanceof Set ? aliveKeys : new Set(aliveKeys || [])
+  let removed = 0
+  for (const key of [...map.keys()]) {
+    if (!alive.has(key)) {
+      map.delete(key)
+      removed += 1
+    }
+  }
+  return removed
+}
+
+const ACTIVE_TRANSFER_STATUSES = new Set(['running', 'pending', 'queued', 'paused'])
+
+/**
+ * 裁剪前端传输记录列表：保留全部进行中/等待/暂停任务，
+ * 终态（done/error/canceled 等）最多保留最近 maxFinished 条，防止大批量传输后长期占用内存与 DOM。
+ */
+export function trimTransferRecords(records, maxFinished = 100) {
+  if (!Array.isArray(records) || records.length === 0) return []
+  const limit = Math.max(0, Number(maxFinished) || 0)
+  let finishedCount = 0
+  const out = []
+  for (const rec of records) {
+    if (!rec) continue
+    if (ACTIVE_TRANSFER_STATUSES.has(rec.status)) {
+      out.push(rec)
+      continue
+    }
+    if (finishedCount < limit) {
+      out.push(rec)
+      finishedCount += 1
+    }
+  }
+  return out
+}
