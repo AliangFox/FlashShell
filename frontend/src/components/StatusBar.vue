@@ -12,12 +12,13 @@
 
     <AppProgress v-if="status.isRunning" :value="progressValue" />
 
-    <span v-if="stepProgressLabel" class="st-label">
+    <span v-if="stepProgressLabel" class="st-label step-label">
       {{ stepProgressLabel }}
     </span>
 
+    <span v-if="selectedProject && !status.isRunning" class="st-sep" aria-hidden="true" />
     <span v-if="selectedProject && !status.isRunning" class="st-label project-tag">
-      项目: {{ selectedProject.name }}
+      {{ selectedProject.name }}
     </span>
 
     <div class="tb-spacer" />
@@ -78,6 +79,20 @@ export default {
 </script>
 
 <style scoped>
+.status-bar.task-status-style {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 .tb-spacer {
   flex: 1;
 }
@@ -89,15 +104,31 @@ export default {
   white-space: nowrap;
 }
 
+.st-sep {
+  width: 1px;
+  height: 11px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
 .status-text {
-  max-width: 240px;
+  max-width: 260px;
+  color: var(--fg-2);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.step-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .project-tag {
   color: var(--muted);
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
 .status-actions {
@@ -108,10 +139,12 @@ export default {
 
 .app-info {
   color: var(--muted);
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 
 @media (max-width: 720px) {
+  .st-sep,
   .project-tag,
   .app-info {
     display: none;

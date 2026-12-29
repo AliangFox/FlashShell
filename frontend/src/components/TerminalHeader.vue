@@ -2,7 +2,10 @@
     <div class="terminal-header term-toolbar" @dblclick="onChromeTitleDblActivate" @mousedown="onChromeTitlePointerDown">
         <div class="t-title">
             <StatusDot :state="statusRunning ? 'on' : 'off'" />
-            <span>{{ title }}</span>
+            <span class="t-title-main">{{ title }}</span>
+            <span v-if="subtitle" class="t-title-sep" aria-hidden="true">/</span>
+            <span v-if="subtitle" class="t-title-sub" :title="subtitle">{{ subtitle }}</span>
+            <span v-if="lineCount > 0" class="t-line-count">{{ lineCount }} 行</span>
         </div>
         <div class="terminal-actions">
             <div class="actions-left">
@@ -33,17 +36,20 @@
                 </div>
             </div>
             <div class="actions-right icon-actions">
-                <AppIconBtn v-if="showSearchToggle" title="搜索" @click="$emit('toggle-search')">
+                <AppIconBtn v-if="showSearchToggle" title="搜索输出 (⌘F)" :active="searchVisible" @click="$emit('toggle-search')">
                     <el-icon :size="14"><Search /></el-icon>
+                </AppIconBtn>
+                <AppIconBtn v-if="showCopy" title="复制全部输出" @click="$emit('copy-output')">
+                    <el-icon :size="14"><CopyDocument /></el-icon>
                 </AppIconBtn>
                 <AppIconBtn v-if="showBack" title="返回" @click="$emit('back')">
                     <el-icon :size="14"><ArrowLeft /></el-icon>
                 </AppIconBtn>
                 <template v-if="showInlineActions">
-                    <AppIconBtn title="清空" @click="$emit('clear')">
+                    <AppIconBtn title="清空输出" @click="$emit('clear')">
                         <el-icon :size="14"><Delete /></el-icon>
                     </AppIconBtn>
-                    <AppIconBtn title="刷新" @click="$emit('refresh')">
+                    <AppIconBtn title="刷新输出" @click="$emit('refresh')">
                         <el-icon :size="14"><Refresh /></el-icon>
                     </AppIconBtn>
                 </template>
@@ -86,6 +92,8 @@ export default {
     components: { ModeSwitcher, AppChromeIcons, AppIconBtn, StatusDot },
     props: {
         title: { type: String, default: '终端输出' },
+        subtitle: { type: String, default: '' },
+        lineCount: { type: Number, default: 0 },
         statusRunning: { type: Boolean, default: false },
         showBack: { type: Boolean, default: false },
         searchVisible: { type: Boolean, default: false },
@@ -93,6 +101,7 @@ export default {
         matchSummary: { type: String, default: '' },
         showChrome: { type: Boolean, default: false },
         showSearchToggle: { type: Boolean, default: true },
+        showCopy: { type: Boolean, default: false },
         showInlineActions: { type: Boolean, default: true },
         hasTask: { type: Boolean, default: false },
         hasProjects: { type: Boolean, default: false },
@@ -106,7 +115,7 @@ export default {
         activeSessionId: { type: String, default: '' },
     },
     emits: [
-        'clear', 'refresh', 'back', 'toggle-search', 'search-next', 'search-prev', 'close-search', 'update:searchQuery',
+        'clear', 'refresh', 'copy-output', 'back', 'toggle-search', 'search-next', 'search-prev', 'close-search', 'update:searchQuery',
         'change-view', 'select-project', 'focus-session',
     ],
     setup(props, { emit }) {
@@ -153,7 +162,37 @@ export default {
     font-size: 12px;
     color: var(--term-fg);
     white-space: nowrap;
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.t-title-main {
+    font-weight: 500;
     flex-shrink: 0;
+}
+
+.t-title-sep {
+    color: var(--term-dim);
+    opacity: 0.55;
+    flex-shrink: 0;
+}
+
+.t-title-sub {
+    color: var(--term-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 260px;
+}
+
+.t-line-count {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: 9999px;
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: var(--term-dim);
+    background: color-mix(in srgb, var(--term-fg) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--term-border) 80%, transparent);
 }
 
 .terminal-actions {

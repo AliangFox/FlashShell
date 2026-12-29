@@ -101,15 +101,21 @@
 
         <div class="task-right">
           <TerminalHeader
+            :subtitle="status.currentCommand"
+            :line-count="outputLines.length"
             :show-back="false"
             :search-visible="terminalSearchVisible"
             v-model:search-query="terminalSearchQuery"
             :match-summary="terminalMatchSummary"
             :show-chrome="false"
-            :show-search-toggle="false"
-            :show-inline-actions="false"
+            :show-search-toggle="true"
+            :show-copy="outputLines.length > 0"
+            :show-inline-actions="true"
             :status-running="status.isRunning"
             active-view="task"
+            @clear="clearOutput"
+            @refresh="refreshOutput"
+            @copy-output="copyTaskOutput"
             @toggle-search="toggleTerminalSearch"
             @search-next="gotoNextSearchMatch"
             @search-prev="gotoPrevSearchMatch"
@@ -124,7 +130,7 @@
             :search-query="terminalSearchQuery"
             :active-match-index="terminalActiveMatchIndex"
             :remote-failure="lastRemoteFailure"
-            :show-inline-actions="true"
+            :show-inline-actions="false"
             @clear="clearOutput"
             @refresh="refreshOutput"
             @search-matches="handleSearchMatches"
@@ -1276,6 +1282,20 @@ export default {
       }
     };
 
+    // 复制全部任务输出
+    const copyTaskOutput = async () => {
+      const text = (outputLines.value || [])
+        .map((line) => line?.raw ?? line?.text ?? "")
+        .join("\n");
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        ElMessage.success("已复制输出内容");
+      } catch {
+        ElMessage.error("复制失败");
+      }
+    };
+
     const refreshOutput = async () => {
       await getOutput();
       await getStatus();
@@ -2114,6 +2134,7 @@ export default {
       isSubProjectRunning,
       isCommandRunning,
       clearOutput,
+      copyTaskOutput,
       refreshOutput,
       // 面板拖拽相关
       leftPanelWidth,
