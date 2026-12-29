@@ -52,6 +52,38 @@
             @input="emitChange"
           />
         </label>
+        <template v-if="selectionKind === 'sub'">
+          <label class="field field-span-2">
+            <span class="field-label">完成后关联执行</span>
+            <el-select
+              v-model="localDraft.next"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              size="small"
+              placeholder="可选：成功后自动执行的子项目（跨项目写 项目名/子项目名）"
+              style="width: 100%"
+              @change="emitChange"
+            >
+              <el-option v-for="name in subProjectOptions" :key="name" :label="name" :value="name" />
+            </el-select>
+          </label>
+          <label v-if="localDraft.next && localDraft.next.length > 0" class="field">
+            <span class="field-label">执行后休眠（秒）</span>
+            <el-input-number
+              v-model="localDraft.nextDelay"
+              :min="0"
+              :max="3600"
+              :step="5"
+              size="small"
+              controls-position="right"
+              style="width: 100%"
+              @change="emitChange"
+            />
+          </label>
+        </template>
       </div>
 
       <!-- 命令 -->
@@ -218,6 +250,7 @@ export default {
     selectionKind: { type: String, default: '' },
     draft: { type: Object, default: null },
     machines: { type: Array, default: () => [] },
+    subProjectOptions: { type: Array, default: () => [] },
   },
   emits: ['update:draft', 'close', 'delete'],
   setup(props, { emit }) {

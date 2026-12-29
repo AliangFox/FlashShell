@@ -60,6 +60,7 @@
               :selection-kind="drawerKind"
               :draft="editDraft"
               :machines="machineOptions"
+              :sub-project-options="nextSubProjectOptions"
               @update:draft="onDraftUpdate"
               @close="closeDrawer"
               @delete="deleteSelected"
@@ -121,6 +122,15 @@ export default {
     const saving = ref(false)
     const navP = ref(null)
     const navS = ref(null)
+    const nextSubProjectOptions = computed(() => {
+      const pIdx = navP.value
+      const sIdx = navS.value
+      const project = pIdx != null ? root.value?.projects?.[pIdx] : null
+      if (!project || !Array.isArray(project.subprojects)) return []
+      return project.subprojects
+        .map((sp, idx) => (idx === sIdx ? '' : String(sp?.name || '').trim()))
+        .filter(Boolean)
+    })
     const flowSel = ref(null)
     const editDraft = ref(null)
     /** 打开/保存/重新加载后的配置快照，用于判断是否有未保存修改 */
@@ -606,6 +616,7 @@ export default {
       visibleProxy,
       root,
       machineOptions,
+      nextSubProjectOptions,
       saving,
       navP,
       navS,

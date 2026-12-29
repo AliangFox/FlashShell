@@ -5,7 +5,7 @@ export function emptyProject() {
 }
 
 export function emptySubProject() {
-  return { name: '', description: '', workdir: '', commands: [] }
+  return { name: '', description: '', workdir: '', next: [], nextDelay: 0, commands: [] }
 }
 
 export function emptyCommand(template = 'batch') {
@@ -99,6 +99,16 @@ export function normalizeRoot(config) {
     p.subprojects.forEach((sp) => {
       if (!Array.isArray(sp.commands)) sp.commands = []
       sp.commands = sp.commands.map(normalizeCommand)
+      if (typeof sp.next === 'string') {
+        sp.next = sp.next.trim() ? [sp.next.trim()] : []
+      } else if (Array.isArray(sp.next)) {
+        sp.next = sp.next.map((item) => String(item || '').trim()).filter(Boolean)
+      } else {
+        sp.next = []
+      }
+      const delay = Number(sp.nextDelay ?? sp.next_delay ?? 0)
+      sp.nextDelay = Number.isFinite(delay) && delay > 0 ? Math.round(delay) : 0
+      delete sp.next_delay
     })
   })
   return root
@@ -126,6 +136,14 @@ export function serializeRootForSave(root) {
   const payload = deepClone(root)
   payload.projects?.forEach((p) => {
     p.subprojects?.forEach((sp) => {
+      const nextList = Array.isArray(sp.next)
+        ? sp.next.map((item) => String(item || '').trim()).filter(Boolean)
+        : (typeof sp.next === 'string' && sp.next.trim() ? [sp.next.trim()] : [])
+      if (nextList.length) sp.next = nextList
+      else delete sp.next
+      const delay = Number(sp.nextDelay) || 0
+      if (nextList.length && delay > 0) sp.nextDelay = Math.round(delay)
+      else delete sp.nextDelay
       sp.commands?.forEach((cmd) => {
         cmd.steps = serializeStepsForSave(cmd.steps)
         if (!cmd.parallel) delete cmd.parallel

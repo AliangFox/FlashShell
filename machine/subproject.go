@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"FlashDock/define"
 	"FlashDock/utils"
@@ -123,100 +124,157 @@ func (spr *SubProjectRunner) stopCurrentIfRunning() {
 	}
 }
 
-// ExecuteSubProject 执行 SubProject
+// switchSubProjectForRun 关联执行流转到下一个 SubProject 时，实时更新状态里的目标名称。
+func (spr *SubProjectRunner) switchSubProjectForRun(runID uint64, projectName, subProjectName string) {
+	spr.statusMutex.Lock()
+	if spr.runID != runID || spr.currentStatus == nil {
+		spr.statusMutex.Unlock()
+		return
+	}
+	spr.currentStatus.ProjectName = projectName
+	spr.currentStatus.SubProjectName = subProjectName
+	handler := spr.onStatusChange
+	spr.statusMutex.Unlock()
+	if handler != nil {
+		handler(spr.GetExecutionStatus())
+	}
+}
+
+// sleepWithStop 在关联任务之间休眠指定秒数，期间可被停止信号立即中断。
+func (spr *SubProjectRunner) sleepWithStop(delaySec int, runID uint64, completedCommands int, nextLabel string, output chan<- string) error {
+	if delaySec <= 0 {
+		return nil
+	}
+	utils.SendOutput(output, fmt.Sprintf("等待 %d 秒后继续关联执行: %s …", delaySec, nextLabel))
+	spr.updateStatusForRun(runID, nextLabel, fmt.Sprintf("休眠等待 %d 秒", delaySec), completedCommands, spr.completedSteps(), true)
+	timer := time.NewTimer(time.Duration(delaySec) * time.Second)
+	defer timer.Stop()
+	select {
+	case <-spr.stopChannel:
+		utils.SendOutput(output, "等待期间已被用户停止")
+		spr.updateStatusForRun(runID, "", "", completedCommands, spr.completedSteps(), false)
+		return fmt.Errorf("执行被用户停止")
+	case <-timer.C:
+		return nil
+	}
+}
+
+// ExecuteSubProject 执行 SubProject（如配置了 next，则在成功后按顺序自动关联执行）
 func (spr *SubProjectRunner) ExecuteSubProject(projectName, subProjectName string, output chan<- string) error {
 	spr.stopCurrentIfRunning()
 	spr.clearStopSignal()
 
 	root := spr.configManager.GetRoot()
-	if root == nil {
-		return fmt.Errorf("配置未加载")
+	chain, err := resolveSubProjectChain(root, projectName, subProjectName)
+	if err != nil {
+		return err
 	}
 
-	var subProject *define.SubProject
-	var project *define.Project
-	for i := range root.Projects {
-		if root.Projects[i].Name != projectName {
-			continue
-		}
-		project = &root.Projects[i]
-		for j := range project.SubProjects {
-			if project.SubProjects[j].Name == subProjectName {
-				subProject = &project.SubProjects[j]
-				break
-			}
-		}
-		break
-	}
-	if subProject == nil {
-		return fmt.Errorf("未找到 SubProject: %s/%s", projectName, subProjectName)
-	}
-
+	totalCommands := 0
 	totalSteps := 0
-	for _, cmd := range subProject.Commands {
-		totalSteps += len(cmd.Steps)
+	for _, node := range chain {
+		totalCommands += len(node.SubProject.Commands)
+		for _, cmd := range node.SubProject.Commands {
+			totalSteps += len(cmd.Steps)
+		}
 	}
 
 	runID := spr.beginRun(&define.SubProjectStatus{
 		ProjectName:    projectName,
 		SubProjectName: subProjectName,
 		IsRunning:      true,
-		TotalCommands:  len(subProject.Commands),
+		TotalCommands:  totalCommands,
 		TotalSteps:     totalSteps,
 	})
 	defer spr.finishRun(runID)
 
-	utils.SendOutput(output, fmt.Sprintf("开始执行 SubProject: %s/%s", projectName, subProjectName))
-	utils.SendOutput(output, fmt.Sprintf("总共 %d 个命令需要执行", len(subProject.Commands)))
-
-	ctx := &define.ExecutionContext{
-		ProjectName:       projectName,
-		SubProjectName:    subProjectName,
-		Commands:          subProject.Commands,
-		ProjectWorkDir:    project.WorkDir,
-		SubProjectWorkDir: subProject.WorkDir,
-		WorkPathVars:      spr.configManager.GetWorkPathVars(),
+	if len(chain) > 1 {
+		chainNames := make([]string, len(chain))
+		for i, node := range chain {
+			if node.Project.Name == projectName {
+				chainNames[i] = node.SubProject.Name
+			} else {
+				chainNames[i] = fmt.Sprintf("%s/%s", node.Project.Name, node.SubProject.Name)
+			}
+		}
+		utils.SendOutput(output, fmt.Sprintf("关联执行链（共 %d 个任务）: %s", len(chain), strings.Join(chainNames, " → ")))
 	}
 
 	completedCommands := 0
-	for _, group := range GroupParallelCommands(subProject.Commands) {
-		select {
-		case <-spr.stopChannel:
-			utils.SendOutput(output, "执行已被用户停止")
-			spr.updateStatusForRun(runID, "", "", completedCommands, spr.completedSteps(), false)
-			return fmt.Errorf("执行被用户停止")
-		default:
+	for idx, node := range chain {
+		proj := node.Project
+		subProject := node.SubProject
+		if idx > 0 {
+			spr.switchSubProjectForRun(runID, proj.Name, subProject.Name)
+			utils.SendOutput(output, fmt.Sprintf("─── 关联执行 (%d/%d): %s/%s ───", idx+1, len(chain), proj.Name, subProject.Name))
+		} else {
+			utils.SendOutput(output, fmt.Sprintf("开始执行 SubProject: %s/%s", proj.Name, subProject.Name))
 		}
-		if len(group) == 1 {
-			command := group[0]
-			spr.updateStatusForRun(runID, command.Name, "", completedCommands, spr.completedSteps(), true)
-			utils.SendOutput(output, fmt.Sprintf("执行命令 %d/%d: %s", completedCommands+1, len(subProject.Commands), command.Name))
-			utils.SendOutput(output, fmt.Sprintf("命令类型: %s", command.Type))
-			if err := spr.executeCommand(runID, command, ctx, output); err != nil {
-				spr.updateStatusForRun(runID, command.Name, "", completedCommands, spr.completedSteps(), false)
-				return fmt.Errorf("命令 '%s' 执行失败: %w", command.Name, err)
-			}
-			utils.SendOutput(output, fmt.Sprintf("命令 '%s' 执行完成", command.Name))
-			completedCommands++
-			spr.updateStatusForRun(runID, command.Name, "", completedCommands, spr.completedSteps(), true)
-			continue
+		utils.SendOutput(output, fmt.Sprintf("总共 %d 个命令需要执行", len(subProject.Commands)))
+
+		ctx := &define.ExecutionContext{
+			ProjectName:       proj.Name,
+			SubProjectName:    subProject.Name,
+			Commands:          subProject.Commands,
+			ProjectWorkDir:    proj.WorkDir,
+			SubProjectWorkDir: subProject.WorkDir,
+			WorkPathVars:      spr.configManager.GetWorkPathVars(),
 		}
 
-		names := make([]string, len(group))
-		for i, cmd := range group {
-			names[i] = cmd.Name
+		subCompleted := 0
+		for _, group := range GroupParallelCommands(subProject.Commands) {
+			select {
+			case <-spr.stopChannel:
+				utils.SendOutput(output, "执行已被用户停止")
+				spr.updateStatusForRun(runID, "", "", completedCommands, spr.completedSteps(), false)
+				return fmt.Errorf("执行被用户停止")
+			default:
+			}
+			if len(group) == 1 {
+				command := group[0]
+				spr.updateStatusForRun(runID, command.Name, "", completedCommands, spr.completedSteps(), true)
+				utils.SendOutput(output, fmt.Sprintf("执行命令 %d/%d: %s", subCompleted+1, len(subProject.Commands), command.Name))
+				utils.SendOutput(output, fmt.Sprintf("命令类型: %s", command.Type))
+				if err := spr.executeCommand(runID, command, ctx, output); err != nil {
+					spr.updateStatusForRun(runID, command.Name, "", completedCommands, spr.completedSteps(), false)
+					return fmt.Errorf("命令 '%s' 执行失败: %w", command.Name, err)
+				}
+				utils.SendOutput(output, fmt.Sprintf("命令 '%s' 执行完成", command.Name))
+				subCompleted++
+				completedCommands++
+				spr.updateStatusForRun(runID, command.Name, "", completedCommands, spr.completedSteps(), true)
+				continue
+			}
+
+			names := make([]string, len(group))
+			for i, cmd := range group {
+				names[i] = cmd.Name
+			}
+			utils.SendOutput(output, fmt.Sprintf("并行执行命令组: %s", strings.Join(names, ", ")))
+			if err := spr.executeParallelGroup(runID, group, ctx, output); err != nil {
+				spr.updateStatusForRun(runID, "", "", completedCommands, spr.completedSteps(), false)
+				return err
+			}
+			subCompleted += len(group)
+			completedCommands += len(group)
+			spr.updateStatusForRun(runID, "", "", completedCommands, spr.completedSteps(), true)
 		}
-		utils.SendOutput(output, fmt.Sprintf("并行执行命令组: %s", strings.Join(names, ", ")))
-		if err := spr.executeParallelGroup(runID, group, ctx, output); err != nil {
-			spr.updateStatusForRun(runID, "", "", completedCommands, spr.completedSteps(), false)
-			return err
+
+		utils.SendOutput(output, fmt.Sprintf("'%s' 执行完成！", subProject.Name))
+
+		if idx < len(chain)-1 && node.DelayAfter > 0 {
+			nextNode := chain[idx+1]
+			nextLabel := fmt.Sprintf("%s/%s", nextNode.Project.Name, nextNode.SubProject.Name)
+			if err := spr.sleepWithStop(node.DelayAfter, runID, completedCommands, nextLabel, output); err != nil {
+				return err
+			}
 		}
-		completedCommands += len(group)
-		spr.updateStatusForRun(runID, "", "", completedCommands, spr.completedSteps(), true)
 	}
 
-	utils.SendOutput(output, fmt.Sprintf("'%s' 执行完成！", subProjectName))
-	spr.updateStatusForRun(runID, "", "", len(subProject.Commands), totalSteps, false)
+	if len(chain) > 1 {
+		utils.SendOutput(output, fmt.Sprintf("关联执行链全部完成（共 %d 个任务）！", len(chain)))
+	}
+	spr.updateStatusForRun(runID, "", "", totalCommands, totalSteps, false)
 	return nil
 }
 

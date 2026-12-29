@@ -39,10 +39,12 @@ type ProjectSummary struct {
 
 // SubProject 子项目配置
 type SubProject struct {
-	Name        string    `yaml:"name" json:"name"`
-	Description string    `yaml:"description" json:"description"`
-	WorkDir     string    `yaml:"workdir,omitempty" json:"workdir,omitempty"`
-	Commands    []Command `yaml:"commands" json:"commands"`
+	Name        string     `yaml:"name" json:"name"`
+	Description string     `yaml:"description" json:"description"`
+	WorkDir     string     `yaml:"workdir,omitempty" json:"workdir,omitempty"`
+	Commands    []Command  `yaml:"commands" json:"commands"`
+	Next        StringList `yaml:"next,omitempty" json:"next,omitempty"`
+	NextDelay   int        `yaml:"next_delay,omitempty" json:"nextDelay,omitempty"`
 }
 
 // Command 命令配置

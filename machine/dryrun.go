@@ -82,55 +82,52 @@ func formatDryRunLine(line DryRunLine) string {
 	return strings.Join(parts, " ")
 }
 
-// DryRunSubProject 展开 SubProject 将执行的步骤（不真正执行）
+// DryRunSubProject 展开 SubProject（及关联 next 链）将执行的步骤（不真正执行）
 func (spr *SubProjectRunner) DryRunSubProject(projectName, subProjectName string, output chan<- string) ([]DryRunLine, error) {
 	root := spr.configManager.GetRoot()
-	if root == nil {
-		return nil, fmt.Errorf("配置未加载")
+	chain, err := resolveSubProjectChain(root, projectName, subProjectName)
+	if err != nil {
+		return nil, err
 	}
-	var subProject *define.SubProject
-	var project *define.Project
-	for _, p := range root.Projects {
-		if p.Name == projectName {
-			project = &p
-			for _, sp := range p.SubProjects {
-				if sp.Name == subProjectName {
-					subProject = &sp
-					break
+
+	var lines []DryRunLine
+	for idx, node := range chain {
+		project := node.Project
+		subProject := node.SubProject
+		ctx := &define.ExecutionContext{
+			ProjectName:       project.Name,
+			SubProjectName:    subProject.Name,
+			Commands:          subProject.Commands,
+			ProjectWorkDir:    project.WorkDir,
+			SubProjectWorkDir: subProject.WorkDir,
+			WorkPathVars:      spr.configManager.GetWorkPathVars(),
+		}
+		if idx == 0 {
+			utils.SendOutput(output, fmt.Sprintf("干跑 SubProject: %s/%s（共 %d 个命令）", project.Name, subProject.Name, len(subProject.Commands)))
+		} else {
+			utils.SendOutput(output, fmt.Sprintf("─── 干跑关联任务 (%d/%d): %s/%s（共 %d 个命令）───", idx+1, len(chain), project.Name, subProject.Name, len(subProject.Commands)))
+		}
+		for _, group := range GroupParallelCommands(subProject.Commands) {
+			if len(group) > 1 {
+				names := make([]string, len(group))
+				for i, cmd := range group {
+					names[i] = cmd.Name
+				}
+				utils.SendOutput(output, fmt.Sprintf("并行组: %s", strings.Join(names, ", ")))
+			}
+			for _, command := range group {
+				start := len(lines)
+				if err := dryRunSteps(command, ctx, &lines); err != nil {
+					return lines, err
+				}
+				for _, line := range lines[start:] {
+					utils.SendOutput(output, formatDryRunLine(line))
 				}
 			}
-			break
 		}
-	}
-	if subProject == nil {
-		return nil, fmt.Errorf("未找到 SubProject: %s/%s", projectName, subProjectName)
-	}
-	ctx := &define.ExecutionContext{
-		ProjectName:       projectName,
-		SubProjectName:    subProjectName,
-		Commands:          subProject.Commands,
-		ProjectWorkDir:    project.WorkDir,
-		SubProjectWorkDir: subProject.WorkDir,
-		WorkPathVars:      spr.configManager.GetWorkPathVars(),
-	}
-	utils.SendOutput(output, fmt.Sprintf("干跑 SubProject: %s/%s（共 %d 个命令）", projectName, subProjectName, len(subProject.Commands)))
-	var lines []DryRunLine
-	for _, group := range GroupParallelCommands(subProject.Commands) {
-		if len(group) > 1 {
-			names := make([]string, len(group))
-			for i, cmd := range group {
-				names[i] = cmd.Name
-			}
-			utils.SendOutput(output, fmt.Sprintf("并行组: %s", strings.Join(names, ", ")))
-		}
-		for _, command := range group {
-			start := len(lines)
-			if err := dryRunSteps(command, ctx, &lines); err != nil {
-				return lines, err
-			}
-			for _, line := range lines[start:] {
-				utils.SendOutput(output, formatDryRunLine(line))
-			}
+		if idx < len(chain)-1 && node.DelayAfter > 0 {
+			nextNode := chain[idx+1]
+			utils.SendOutput(output, fmt.Sprintf("↳ 休眠 %d 秒后关联执行: %s/%s", node.DelayAfter, nextNode.Project.Name, nextNode.SubProject.Name))
 		}
 	}
 	utils.SendOutput(output, "干跑完成（未实际执行任何命令）")

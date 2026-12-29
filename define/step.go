@@ -79,6 +79,52 @@ func (sl *StepList) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
+// StringList 兼容单字符串与字符串数组两种 YAML/JSON 写法（用于 SubProject.Next 等关联配置）
+type StringList []string
+
+// UnmarshalYAML 解析单字符串或字符串数组
+func (sl *StringList) UnmarshalYAML(value *yaml.Node) error {
+	if value == nil {
+		return nil
+	}
+	switch value.Kind {
+	case yaml.ScalarNode:
+		s := strings.TrimSpace(value.Value)
+		if s == "" {
+			*sl = nil
+			return nil
+		}
+		*sl = StringList{s}
+		return nil
+	case yaml.SequenceNode:
+		var raw []string
+		if err := value.Decode(&raw); err != nil {
+			return err
+		}
+		out := make(StringList, 0, len(raw))
+		for _, item := range raw {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		*sl = out
+		return nil
+	default:
+		return fmt.Errorf("不支持的字符串列表类型")
+	}
+}
+
+// MarshalYAML 仅 1 项时输出为单字符串，多项时输出为数组
+func (sl StringList) MarshalYAML() (interface{}, error) {
+	if len(sl) == 0 {
+		return nil, nil
+	}
+	if len(sl) == 1 {
+		return sl[0], nil
+	}
+	return []string(sl), nil
+}
+
 // MarshalYAML 无扩展字段时输出字符串，否则输出对象
 func (sl StepList) MarshalYAML() (interface{}, error) {
 	if len(sl) == 0 {

@@ -134,6 +134,15 @@
                                     执行中
                                 </span>
                             </div>
+                            <div
+                                v-if="nextTargets(subProject).length > 0"
+                                class="sp-chain-row"
+                                :title="chainTooltip(subProject)"
+                            >
+                                <span class="sp-chain-arrow" aria-hidden="true">↳</span>
+                                <span class="sp-chain-target">{{ nextTargets(subProject).join(' → ') }}</span>
+                                <span v-if="subProject.nextDelay > 0" class="sp-chain-delay">{{ subProject.nextDelay }}s</span>
+                            </div>
                         </div>
                     </button>
 
@@ -345,6 +354,20 @@ export default {
         },
         cleanDesc(desc) {
             return String(desc || '').replace(/^\s*[>›·•-]+\s*/, '').trim()
+        },
+        nextTargets(subProject) {
+            const raw = subProject?.next
+            if (Array.isArray(raw)) return raw.map((s) => String(s || '').trim()).filter(Boolean)
+            if (typeof raw === 'string' && raw.trim()) return [raw.trim()]
+            return []
+        },
+        chainTooltip(subProject) {
+            const list = this.nextTargets(subProject)
+            if (!list.length) return ''
+            const delay = Number(subProject?.nextDelay) || 0
+            return delay > 0
+                ? `执行成功后休眠 ${delay} 秒，自动关联执行：${list.join(' → ')}`
+                : `执行成功后自动关联执行：${list.join(' → ')}`
         },
         commandBadgeClass(type) {
             const tagType = this.getCommandTagType?.(type) || ''
@@ -900,6 +923,44 @@ export default {
     border-radius: 50%;
     background: var(--accent);
     animation: sp-pulse 1.2s ease-in-out infinite;
+}
+
+.sp-chain-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 4px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--fg-2);
+    max-width: 100%;
+    overflow: hidden;
+}
+
+.sp-chain-arrow {
+    color: var(--accent);
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+.sp-chain-target {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+}
+
+.sp-chain-delay {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--accent);
+    opacity: 0.9;
 }
 
 @keyframes sp-pulse {
