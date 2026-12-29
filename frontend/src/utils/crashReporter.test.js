@@ -4,6 +4,7 @@ import {
   createCrashReporter,
   filterErrorStack,
   normalizeErrorPayload,
+  shouldIgnoreError,
   shouldIgnoreErrorMessage,
 } from './crashReporter.js'
 
@@ -111,4 +112,83 @@ test('createCrashReporter rolls back count and dedup state after synchronous sen
   fail = false
   assert.equal(report('window.error', 'retry me'), true)
   assert.deepEqual(calls, [1000])
+})
+
+test('shouldIgnoreError filters benign Monaco Canceled rejections and Wails dev reload callbacks', () => {
+  const monacoErr = new Error('Canceled')
+  monacoErr.name = 'Canceled'
+  assert.equal(
+    shouldIgnoreError({ source: 'unhandledrejection', err: monacoErr, message: 'Canceled' }),
+    true
+  )
+
+  const monacoStackObj = {
+    message: 'Canceled',
+    stack: 'cancel@wails://wails/assets/editor.main-60950187.js:10:163248',
+  }
+  assert.equal(
+    shouldIgnoreError({
+      source: 'unhandledrejection',
+      err: monacoStackObj,
+      message: monacoStackObj.message,
+      stack: monacoStackObj.stack,
+    }),
+    true
+  )
+
+  // 非 Monaco 的普通错误或非 unhandledrejection 不应被误过滤
+  assert.equal(
+    shouldIgnoreError({
+      source: 'unhandledrejection',
+      err: new Error('Canceled'),
+      message: 'Canceled',
+      stack: 'at myAction@wails://wails/assets/App.js:12:3',
+    }),
+    false
+  )
+  assert.equal(
+    shouldIgnoreError({ source: 'window.error', err: monacoErr, message: 'Canceled' }),
+    false
+  )
+
+  // Wails dev 热重载回调未注册被过滤，生产环境保留上报
+  assert.equal(
+    shouldIgnoreError({
+      source: 'window.error',
+      message: "Callback 'app.App.GetShellMonitor-1220172439' not registered!!!",
+      extra: 'wails://wails.localhost:34115/wails/runtime.js:243:29',
+    }),
+    true
+  )
+  assert.equal(
+    shouldIgnoreError({
+      source: 'window.error',
+      message: "Callback 'app.App.GetShellMonitor-1220172439' not registered!!!",
+      extra: 'wails://wails/wails/runtime.js:243:29',
+    }),
+    false
+  )
+})
+
+test('createCrashReporter skips ignored Monaco and Wails dev reload errors', () => {
+  const calls = []
+  const report = createCrashReporter({
+    send: (source, message, stack) => calls.push({ source, message, stack }),
+  })
+
+  const monacoErr = new Error('Canceled')
+  monacoErr.name = 'Canceled'
+  monacoErr.stack = 'cancel@wails://wails/assets/editor.main-60950187.js:10:163248'
+  assert.equal(report('unhandledrejection', monacoErr), false)
+
+  assert.equal(
+    report(
+      'window.error',
+      "Callback 'app.App.ListAppIconPresets-645467540' not registered!!!",
+      'wails://wails.localhost:34115/wails/runtime.js:243:29'
+    ),
+    false
+  )
+
+  assert.equal(calls.length, 0)
 })

@@ -16,10 +16,38 @@ const IGNORED_PATTERNS = [
   /ResizeObserver loop limit exceeded/i,
 ]
 
+const MONACO_STACK_RE = /(?:editor\.main|monaco-editor)/i
+const WAILS_UNREGISTERED_CALLBACK_RE = /^Callback '[^']+' not registered!!!$/i
+const WAILS_DEV_HOST_RE = /wails\.localhost/i
+
 export function shouldIgnoreErrorMessage(message) {
   const text = String(message || '')
   if (!text) return false
   return IGNORED_PATTERNS.some((re) => re.test(text))
+}
+
+export function shouldIgnoreError({ source = '', err = null, message = '', stack = '', extra = '' } = {}) {
+  const msg = String(message || '')
+  if (shouldIgnoreErrorMessage(msg)) return true
+
+  // Monaco Editor 在 dispose/切换模型时会取消内部异步任务并抛出 CancellationError("Canceled")，
+  // 属于已知的良性取消，不应记为崩溃。
+  if (source === 'unhandledrejection' && msg === 'Canceled') {
+    if (err?.name === 'Canceled' || MONACO_STACK_RE.test(String(stack || ''))) {
+      return true
+    }
+  }
+
+  // Wails dev 模式 HMR/页面刷新后，旧的 Go 异步回调返回时前端回调表已清空，仅忽略 dev 环境噪音。
+  if (
+    source === 'window.error' &&
+    WAILS_UNREGISTERED_CALLBACK_RE.test(msg) &&
+    WAILS_DEV_HOST_RE.test(`${extra || ''}\n${stack || ''}`)
+  ) {
+    return true
+  }
+
+  return false
 }
 
 export function normalizeErrorPayload(err, fallbackMessage = '') {
@@ -77,9 +105,9 @@ export function createCrashReporter({ send, now = () => Date.now() } = {}) {
   return function report(source, err, extra = '') {
     if (sentCount >= MAX_REPORTS_PER_SESSION) return false
     const { message, stack: rawStack } = normalizeErrorPayload(err)
-    if (shouldIgnoreErrorMessage(message)) return false
-
     const src = String(source || 'frontend')
+    if (shouldIgnoreError({ source: src, err, message, stack: rawStack, extra })) return false
+
     const key = `${src}|${message}`
     const ts = now()
     const lastTs = recent.get(key)
