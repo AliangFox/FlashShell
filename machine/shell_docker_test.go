@@ -178,3 +178,75 @@ func TestParseDockerSystemDFOutput(t *testing.T) {
 		t.Fatalf("labels wrong: %+v", rows)
 	}
 }
+
+func TestIsValidDockerSince(t *testing.T) {
+	valid := []string{"5m", "30m", "1h", "24h", "2026-12-29T00:00:00Z", "1768977600"}
+	invalid := []string{"", "5m; rm -rf /", "1h && echo 1", "hello world", "$(whoami)"}
+	for _, s := range valid {
+		if !IsValidDockerSince(s) {
+			t.Fatalf("expected valid since: %q", s)
+		}
+	}
+	for _, s := range invalid {
+		if IsValidDockerSince(s) {
+			t.Fatalf("expected invalid since: %q", s)
+		}
+	}
+}
+
+func TestParseDockerContainerDetail(t *testing.T) {
+	raw := `[
+  {
+    "Id": "3e6ef24e3a12abcd0000000000000000000000000000000000000000000000",
+    "Name": "/merchant-service",
+    "Created": "2026-12-20T08:00:00Z",
+    "Image": "sha256:deadbeef",
+    "RestartCount": 2,
+    "State": {
+      "Status": "running",
+      "OOMKilled": true,
+      "ExitCode": 137,
+      "StartedAt": "2026-12-29T01:00:00Z",
+      "Health": {
+        "Status": "healthy",
+        "Log": [
+          { "Start": "2026-12-29T01:01:00Z", "End": "2026-12-29T01:01:01Z", "ExitCode": 0, "Output": "OK\n" }
+        ]
+      }
+    },
+    "HostConfig": {
+      "RestartPolicy": { "Name": "on-failure", "MaximumRetryCount": 3 }
+    },
+    "Config": {
+      "Image": "openjdk:17",
+      "Env": ["SPRING_PROFILES_ACTIVE=prod", "DB_PASSWORD=secret"],
+      "Entrypoint": ["java"],
+      "Cmd": ["-jar", "/app/app.jar"],
+      "WorkingDir": "/app"
+    },
+    "Mounts": [
+      { "Type": "bind", "Source": "/root/app/merchant-service", "Destination": "/app", "Mode": "rw", "RW": true }
+    ],
+    "NetworkSettings": {
+      "Ports": { "8106/tcp": [{ "HostIp": "0.0.0.0", "HostPort": "8106" }] },
+      "Networks": { "bridge": { "IPAddress": "172.17.0.5", "Gateway": "172.17.0.1", "MacAddress": "02:42:ac:11:00:05" } }
+    }
+  }
+]`
+	detail, err := parseDockerContainerDetail(raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if detail.Name != "merchant-service" || !detail.OOMKilled || detail.RestartCount != 2 || detail.RestartPolicy != "on-failure:3" {
+		t.Fatalf("unexpected detail summary: %+v", detail)
+	}
+	if len(detail.Env) != 2 || len(detail.Mounts) != 1 || detail.Mounts[0].Source != "/root/app/merchant-service" {
+		t.Fatalf("unexpected env/mounts: %+v", detail)
+	}
+	if len(detail.Networks) != 1 || detail.Networks[0].IPAddress != "172.17.0.5" {
+		t.Fatalf("unexpected networks: %+v", detail)
+	}
+	if detail.Health != "healthy" || len(detail.HealthLogs) != 1 || detail.HealthLogs[0].Output != "OK" {
+		t.Fatalf("unexpected health: %+v", detail)
+	}
+}

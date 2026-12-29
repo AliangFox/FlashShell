@@ -70,12 +70,16 @@
             已筛选 {{ filtered.length }} 条
           </div>
           <DockerContainerTable
-            v-if="filtered.length"
-            :containers="filtered"
+            v-if="sortedFiltered.length"
+            :containers="sortedFiltered"
             :busy-id="busyId"
+            :sort-key="sortKey"
+            :sort-dir="sortDir"
             @action="onAction"
             @logs="onLogs"
             @terminal="onTerminal"
+            @inspect="onInspect"
+            @sort="onSort"
           />
           <div v-else-if="containersData.totalCount === 0" class="docker-state">暂无容器</div>
           <div v-else class="docker-state">没有匹配的容器</div>
@@ -120,6 +124,13 @@
       :machine-name="machineName"
       :container="logContainer"
     />
+
+    <DockerInspectDrawer
+      v-model="inspectVisible"
+      :machine-name="machineName"
+      :container="inspectContainer"
+      @open-sftp="onOpenSftp"
+    />
   </div>
 </template>
 
@@ -132,9 +143,11 @@ import DockerContainerTable from './DockerContainerTable.vue'
 import DockerImageTable from './DockerImageTable.vue'
 import DockerDiskUsage from './DockerDiskUsage.vue'
 import DockerLogDialog from './DockerLogDialog.vue'
+import DockerInspectDrawer from './DockerInspectDrawer.vue'
 import {
   stateOptions,
   filterContainers,
+  sortContainers,
   projectsFrom,
   hasUnassignedProject,
   NO_PROJECT,
@@ -162,13 +175,14 @@ export default {
     DockerImageTable,
     DockerDiskUsage,
     DockerLogDialog,
+    DockerInspectDrawer,
   },
   props: {
     machineName: { type: String, default: '' },
     connected: { type: Boolean, default: false },
     viewVisible: { type: Boolean, default: false },
   },
-  emits: ['back', 'terminal-opened'],
+  emits: ['back', 'terminal-opened', 'open-sftp'],
   setup(props, { emit }) {
     const activeTab = ref('containers')
     const stateFilter = ref('all')
@@ -189,6 +203,10 @@ export default {
 
     const logVisible = ref(false)
     const logContainer = ref(null)
+    const inspectVisible = ref(false)
+    const inspectContainer = ref(null)
+    const sortKey = ref('')
+    const sortDir = ref('desc')
 
     let containerTimer = null
     let sectionTimer = null
@@ -221,6 +239,31 @@ export default {
         query: query.value,
       }),
     )
+
+    const sortedFiltered = computed(() =>
+      sortContainers(filtered.value, sortKey.value, sortDir.value),
+    )
+
+    const onSort = (key) => {
+      if (sortKey.value !== key) {
+        sortKey.value = key
+        sortDir.value = key === 'name' ? 'asc' : 'desc'
+      } else if (sortDir.value === 'desc') {
+        sortDir.value = 'asc'
+      } else {
+        sortKey.value = ''
+        sortDir.value = 'desc'
+      }
+    }
+
+    const onInspect = (container) => {
+      inspectContainer.value = container
+      inspectVisible.value = true
+    }
+
+    const onOpenSftp = (hostPath) => {
+      emit('open-sftp', hostPath)
+    }
 
     const projectOptions = computed(() => projectsFrom(containersData.value?.containers))
     const hasUnassigned = computed(() => hasUnassignedProject(containersData.value?.containers))
@@ -492,10 +535,15 @@ export default {
       busyId,
       logVisible,
       logContainer,
+      inspectVisible,
+      inspectContainer,
+      sortKey,
+      sortDir,
       containersError,
       imagesError,
       diskError,
       filtered,
+      sortedFiltered,
       projectOptions,
       hasUnassigned,
       tabDefs,
@@ -508,6 +556,9 @@ export default {
       onAction,
       onLogs,
       onTerminal,
+      onInspect,
+      onOpenSftp,
+      onSort,
     }
   },
 }

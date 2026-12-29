@@ -73,6 +73,7 @@
           :view-visible="dockerVisible"
           @back="closeDockerView"
           @terminal-opened="onDockerTerminal"
+          @open-sftp="onDockerOpenSftp"
         />
         <ShellTerminalTabs
           ref="tabsRef"
@@ -912,6 +913,20 @@ export default {
       if (sessionId) emit('update:activeMachine', sessionId)
     }
 
+    const onDockerOpenSftp = async (hostPath) => {
+      const p = String(hostPath || '').trim()
+      if (!p) return
+      dockerVisible.value = false
+      await nextTick()
+      if (!filePanelExpanded.value) {
+        await filePanelRef.value?.toggle?.()
+      }
+      await filePanelRef.value?.applyCwdHint?.(p)
+      nextTick(() => {
+        tabsRef.value?.fitActive?.()
+      })
+    }
+
     const onHistoryConnect = async (name) => {
       emit('connect', name)
       await nextTick()
@@ -1287,6 +1302,7 @@ export default {
       dockerVisible,
       closeDockerView,
       onDockerTerminal,
+      onDockerOpenSftp,
       localFileSession,
       monitorSession,
       monitorMachineName,

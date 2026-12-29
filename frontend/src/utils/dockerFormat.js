@@ -122,3 +122,85 @@ export function shortImageId(imageId, len = 12) {
   const id = String(imageId || '').replace(/^sha256:/i, '')
   return id.length > len ? id.slice(0, len) : id
 }
+
+/** 健康检查状态 → 中文文案。无健康检查返回空串。 */
+export function healthLabel(health) {
+  switch (String(health || '').toLowerCase()) {
+    case 'healthy':
+      return '健康'
+    case 'unhealthy':
+      return '异常'
+    case 'starting':
+      return '启动中'
+    default:
+      return ''
+  }
+}
+
+/**
+ * 容器列表排序：支持 name / cpu / mem / uptime。
+ * dir: 'asc' | 'desc'；空 sortKey 保持原序。
+ */
+export function sortContainers(containers, sortKey = '', sortDir = 'desc') {
+  const list = [...(containers || [])]
+  if (!sortKey) return list
+  const factor = sortDir === 'asc' ? 1 : -1
+  return list.sort((a, b) => {
+    let diff = 0
+    switch (sortKey) {
+      case 'name':
+        diff = String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' })
+        break
+      case 'cpu':
+        diff = (Number(a.cpuPercent) || 0) - (Number(b.cpuPercent) || 0)
+        break
+      case 'mem':
+        diff = (Number(a.memBytes) || 0) - (Number(b.memBytes) || 0)
+        break
+      case 'uptime':
+        diff = (Number(a.uptimeSec) || 0) - (Number(b.uptimeSec) || 0)
+        break
+      default:
+        diff = 0
+    }
+    if (diff !== 0) return diff * factor
+    return String(a.name || '').localeCompare(String(b.name || ''))
+  })
+}
+
+const SENSITIVE_ENV_RE = /(?:PASS(?:WORD|WD)?|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CREDENTIAL|AUTH|SIGNING|SALT|CERT)/i
+
+export function isSensitiveEnvKey(key) {
+  return SENSITIVE_ENV_RE.test(String(key || ''))
+}
+
+/** 解析 KEY=VALUE 形式的环境变量条目 */
+export function parseEnvEntry(entry) {
+  const raw = String(entry || '')
+  const idx = raw.indexOf('=')
+  const key = idx >= 0 ? raw.slice(0, idx) : raw
+  const value = idx >= 0 ? raw.slice(idx + 1) : ''
+  return {
+    raw,
+    key,
+    value,
+    sensitive: isSensitiveEnvKey(key),
+  }
+}
+
+const LOG_ERROR_RE = /\b(?:ERROR|FATAL|PANIC|EXCEPTION|SEVERE|CRITICAL)\b/i
+const LOG_WARN_RE = /\b(?:WARN|WARNING)\b/i
+
+/** 日志行按关键词与级别过滤 */
+export function filterLogLines(lines, { query = '', level = 'all' } = {}) {
+  const q = String(query || '').trim().toLowerCase()
+  const lv = String(level || 'all').toLowerCase()
+  if (!q && lv === 'all') return lines || []
+  return (lines || []).filter((line) => {
+    const s = String(line || '')
+    if (lv === 'error' && !LOG_ERROR_RE.test(s)) return false
+    if (lv === 'warn' && !LOG_ERROR_RE.test(s) && !LOG_WARN_RE.test(s)) return false
+    if (q && !s.toLowerCase().includes(q)) return false
+    return true
+  })
+}

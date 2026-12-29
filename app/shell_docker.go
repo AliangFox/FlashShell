@@ -80,6 +80,24 @@ func (a *App) GetShellDockerDiskUsage(machineName string) *define.ShellDockerDis
 	return out
 }
 
+// GetShellDockerContainerDetail 获取单个容器的完整 inspect 详情（按需）。
+func (a *App) GetShellDockerContainerDetail(machineName, containerID string) *define.ShellDockerContainerDetail {
+	if !machine.IsDockerContainerID(containerID) {
+		return &define.ShellDockerContainerDetail{
+			ID:    containerID,
+			Error: "容器 ID 非法",
+		}
+	}
+	aux, err := a.getShellAux(machineName)
+	if err != nil {
+		return &define.ShellDockerContainerDetail{
+			ID:    containerID,
+			Error: err.Error(),
+		}
+	}
+	return aux.FetchDockerContainerDetail(containerID)
+}
+
 // ShellDockerAction 执行白名单容器动作：start/stop/restart/pause/unpause/remove。
 func (a *App) ShellDockerAction(machineName, containerID, action string) error {
 	if !machine.IsDockerContainerID(containerID) {

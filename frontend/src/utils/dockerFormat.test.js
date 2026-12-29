@@ -97,3 +97,55 @@ test('shortImageId', () => {
   assert.equal(shortImageId('sha256:abcdef1234567890'), 'abcdef123456')
   assert.equal(shortImageId('abcdef123456'), 'abcdef123456')
 })
+
+import {
+  healthLabel,
+  sortContainers,
+  isSensitiveEnvKey,
+  parseEnvEntry,
+  filterLogLines,
+} from './dockerFormat.js'
+
+test('healthLabel maps known states', () => {
+  assert.equal(healthLabel('healthy'), '健康')
+  assert.equal(healthLabel('unhealthy'), '异常')
+  assert.equal(healthLabel('starting'), '启动中')
+  assert.equal(healthLabel(''), '')
+})
+
+test('sortContainers sorts by cpu, mem, uptime, and name', () => {
+  const list = [
+    { name: 'b', cpuPercent: 1.5, memBytes: 200, uptimeSec: 10 },
+    { name: 'a', cpuPercent: 5.0, memBytes: 100, uptimeSec: 50 },
+    { name: 'c', cpuPercent: 0.2, memBytes: 300, uptimeSec: 30 },
+  ]
+  assert.deepEqual(sortContainers(list, 'cpu', 'desc').map((x) => x.name), ['a', 'b', 'c'])
+  assert.deepEqual(sortContainers(list, 'mem', 'desc').map((x) => x.name), ['c', 'b', 'a'])
+  assert.deepEqual(sortContainers(list, 'uptime', 'asc').map((x) => x.name), ['b', 'c', 'a'])
+  assert.deepEqual(sortContainers(list, 'name', 'asc').map((x) => x.name), ['a', 'b', 'c'])
+})
+
+test('parseEnvEntry detects sensitive keys', () => {
+  const normal = parseEnvEntry('SPRING_PROFILES_ACTIVE=prod')
+  assert.equal(normal.key, 'SPRING_PROFILES_ACTIVE')
+  assert.equal(normal.value, 'prod')
+  assert.equal(normal.sensitive, false)
+
+  const secret = parseEnvEntry('DB_PASSWORD=my=secret=val')
+  assert.equal(secret.key, 'DB_PASSWORD')
+  assert.equal(secret.value, 'my=secret=val')
+  assert.equal(secret.sensitive, true)
+  assert.equal(isSensitiveEnvKey('REDIS_TOKEN'), true)
+})
+
+test('filterLogLines filters by level and query', () => {
+  const lines = [
+    '2026-12-29 INFO server started',
+    '2026-12-29 WARN slow query detected',
+    '2026-12-29 ERROR connection refused',
+  ]
+  assert.equal(filterLogLines(lines, { level: 'error' }).length, 1)
+  assert.equal(filterLogLines(lines, { level: 'warn' }).length, 2)
+  assert.equal(filterLogLines(lines, { query: 'query' }).length, 1)
+  assert.equal(filterLogLines(lines, { level: 'error', query: 'query' }).length, 0)
+})

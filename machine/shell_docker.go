@@ -18,6 +18,14 @@ import (
 // dockerContainerIDPattern 容器 ID 只能是十六进制（完整或截断）；名称/镜像等一律不进命令拼接。
 var dockerContainerIDPattern = regexp.MustCompile(`^[a-fA-F0-9]{12,64}$`)
 
+// dockerSincePattern 允许 duration（5m/1h/24h）或 RFC3339 时间戳/Unix 秒数，防止命令注入。
+var dockerSincePattern = regexp.MustCompile(`^[0-9a-zA-Z:T.+\-]{1,40}$`)
+
+// IsValidDockerSince 校验 docker logs --since 参数。
+func IsValidDockerSince(s string) bool {
+	return dockerSincePattern.MatchString(strings.TrimSpace(s))
+}
+
 // dockerActionArgs 动作白名单：前端只能传这些动作名，后端映射为固定子命令。
 var dockerActionArgs = map[string]string{
 	"start":   "start",
@@ -341,6 +349,9 @@ func (a *ShellAuxManager) StreamDockerLogs(containerID string, opts define.Shell
 	args := []string{"logs"}
 	if opts.Timestamps {
 		args = append(args, "--timestamps")
+	}
+	if since := strings.TrimSpace(opts.Since); since != "" && IsValidDockerSince(since) {
+		args = append(args, "--since", since)
 	}
 	args = append(args, "--tail", strconv.Itoa(tail))
 	if opts.Follow {
@@ -719,4 +730,178 @@ func clampInt64(v int64) int64 {
 		return 0
 	}
 	return v
+}
+
+type dockerDetailInspectEntry struct {
+	ID           string `json:"Id"`
+	Name         string `json:"Name"`
+	Created      string `json:"Created"`
+	Image        string `json:"Image"`
+	RestartCount int    `json:"RestartCount"`
+	State        struct {
+		Status     string `json:"Status"`
+		OOMKilled  bool   `json:"OOMKilled"`
+		ExitCode   int    `json:"ExitCode"`
+		StartedAt  string `json:"StartedAt"`
+		FinishedAt string `json:"FinishedAt"`
+		Health     *struct {
+			Status string `json:"Status"`
+			Log    []struct {
+				Start    string `json:"Start"`
+				End      string `json:"End"`
+				ExitCode int    `json:"ExitCode"`
+				Output   string `json:"Output"`
+			} `json:"Log"`
+		} `json:"Health"`
+	} `json:"State"`
+	HostConfig struct {
+		RestartPolicy struct {
+			Name              string `json:"Name"`
+			MaximumRetryCount int    `json:"MaximumRetryCount"`
+		} `json:"RestartPolicy"`
+	} `json:"HostConfig"`
+	Config struct {
+		Image      string            `json:"Image"`
+		Env        []string          `json:"Env"`
+		Entrypoint []string          `json:"Entrypoint"`
+		Cmd        []string          `json:"Cmd"`
+		WorkingDir string            `json:"WorkingDir"`
+		User       string            `json:"User"`
+		Labels     map[string]string `json:"Labels"`
+	} `json:"Config"`
+	Mounts []struct {
+		Type        string `json:"Type"`
+		Source      string `json:"Source"`
+		Destination string `json:"Destination"`
+		Mode        string `json:"Mode"`
+		RW          bool   `json:"RW"`
+	} `json:"Mounts"`
+	NetworkSettings struct {
+		Ports    map[string][]dockerPortBinding `json:"Ports"`
+		Networks map[string]struct {
+			IPAddress  string `json:"IPAddress"`
+			Gateway    string `json:"Gateway"`
+			MacAddress string `json:"MacAddress"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
+}
+
+// FetchDockerContainerDetail 按需拉取单个容器的完整 docker inspect 信息。
+func (a *ShellAuxManager) FetchDockerContainerDetail(containerID string) *define.ShellDockerContainerDetail {
+	id := strings.TrimSpace(containerID)
+	if !dockerContainerIDPattern.MatchString(id) {
+		return &define.ShellDockerContainerDetail{ID: containerID, Error: "容器 ID 非法"}
+	}
+	if !a.IsConnected() {
+		return &define.ShellDockerContainerDetail{ID: id, Error: "辅助连接未建立"}
+	}
+	raw, err := a.ExecWithTimeout("docker inspect "+id, DockerActionTimeout)
+	if err != nil && strings.TrimSpace(raw) == "" {
+		return &define.ShellDockerContainerDetail{ID: id, Error: err.Error()}
+	}
+	detail, perr := parseDockerContainerDetail(raw)
+	if perr != nil {
+		return &define.ShellDockerContainerDetail{ID: id, Error: perr.Error()}
+	}
+	return detail
+}
+
+func parseDockerContainerDetail(raw string) (*define.ShellDockerContainerDetail, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, fmt.Errorf("docker inspect 未返回数据")
+	}
+	var entries []dockerDetailInspectEntry
+	if err := json.Unmarshal([]byte(trimmed), &entries); err != nil {
+		return nil, fmt.Errorf("解析 docker inspect 失败: %w", err)
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("未找到目标容器")
+	}
+	e := entries[0]
+	policy := e.HostConfig.RestartPolicy.Name
+	if policy == "on-failure" && e.HostConfig.RestartPolicy.MaximumRetryCount > 0 {
+		policy = fmt.Sprintf("%s:%d", policy, e.HostConfig.RestartPolicy.MaximumRetryCount)
+	}
+
+	mounts := make([]define.ShellDockerMount, 0, len(e.Mounts))
+	for _, m := range e.Mounts {
+		mounts = append(mounts, define.ShellDockerMount{
+			Type:        m.Type,
+			Source:      m.Source,
+			Destination: m.Destination,
+			Mode:        m.Mode,
+			RW:          m.RW,
+		})
+	}
+
+	networks := make([]define.ShellDockerNetworkEndpoint, 0, len(e.NetworkSettings.Networks))
+	for name, ep := range e.NetworkSettings.Networks {
+		networks = append(networks, define.ShellDockerNetworkEndpoint{
+			Name:       name,
+			IPAddress:  ep.IPAddress,
+			Gateway:    ep.Gateway,
+			MacAddress: ep.MacAddress,
+		})
+	}
+	sort.Slice(networks, func(i, j int) bool { return networks[i].Name < networks[j].Name })
+
+	var health string
+	var healthLogs []define.ShellDockerHealthLog
+	if e.State.Health != nil {
+		health = e.State.Health.Status
+		for _, hl := range e.State.Health.Log {
+			healthLogs = append(healthLogs, define.ShellDockerHealthLog{
+				Start:    hl.Start,
+				End:      hl.End,
+				ExitCode: hl.ExitCode,
+				Output:   strings.TrimSpace(hl.Output),
+			})
+		}
+	}
+
+	env := e.Config.Env
+	if env == nil {
+		env = []string{}
+	}
+
+	// 格式化单对象 JSON 方便原始 JSON 视图阅读
+	var prettyRaw string
+	var rawArr []json.RawMessage
+	if json.Unmarshal([]byte(trimmed), &rawArr) == nil && len(rawArr) > 0 {
+		var buf bytes.Buffer
+		if json.Indent(&buf, rawArr[0], "", "  ") == nil {
+			prettyRaw = buf.String()
+		}
+	}
+	if prettyRaw == "" {
+		prettyRaw = trimmed
+	}
+
+	return &define.ShellDockerContainerDetail{
+		ID:            e.ID,
+		Name:          strings.TrimPrefix(e.Name, "/"),
+		Image:         e.Config.Image,
+		ImageID:       e.Image,
+		State:         strings.ToLower(e.State.Status),
+		Health:        health,
+		HealthLogs:    healthLogs,
+		Created:       e.Created,
+		StartedAt:     e.State.StartedAt,
+		FinishedAt:    e.State.FinishedAt,
+		RestartCount:  e.RestartCount,
+		RestartPolicy: policy,
+		OOMKilled:     e.State.OOMKilled,
+		ExitCode:      e.State.ExitCode,
+		Entrypoint:    e.Config.Entrypoint,
+		Cmd:           e.Config.Cmd,
+		WorkingDir:    e.Config.WorkingDir,
+		User:          e.Config.User,
+		Env:           env,
+		Mounts:        mounts,
+		Networks:      networks,
+		Ports:         dockerPortsFromMap(e.NetworkSettings.Ports),
+		Labels:        e.Config.Labels,
+		RawJSON:       prettyRaw,
+	}, nil
 }

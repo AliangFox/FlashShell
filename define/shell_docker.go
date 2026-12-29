@@ -86,7 +86,62 @@ type ShellDockerDiskUsage struct {
 
 // ShellDockerLogOptions 容器日志参数
 type ShellDockerLogOptions struct {
-	Tail       int  `json:"tail"`
-	Timestamps bool `json:"timestamps"`
-	Follow     bool `json:"follow"`
+	Tail       int    `json:"tail"`
+	Timestamps bool   `json:"timestamps"`
+	Follow     bool   `json:"follow"`
+	Since      string `json:"since,omitempty"`
+}
+
+// ShellDockerMount 容器挂载信息
+type ShellDockerMount struct {
+	Type        string `json:"type"`
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	Mode        string `json:"mode"`
+	RW          bool   `json:"rw"`
+}
+
+// ShellDockerNetworkEndpoint 容器加入的网络端点
+type ShellDockerNetworkEndpoint struct {
+	Name       string `json:"name"`
+	IPAddress  string `json:"ipAddress"`
+	Gateway    string `json:"gateway"`
+	MacAddress string `json:"macAddress"`
+}
+
+// ShellDockerHealthLog 容器健康检查最近一次探测日志
+type ShellDockerHealthLog struct {
+	Start    string `json:"start"`
+	End      string `json:"end"`
+	ExitCode int    `json:"exitCode"`
+	Output   string `json:"output"`
+}
+
+// ShellDockerContainerDetail 单容器详细 inspect 信息
+type ShellDockerContainerDetail struct {
+	ID            string                       `json:"id"`
+	Name          string                       `json:"name"`
+	Image         string                       `json:"image"`
+	ImageID       string                       `json:"imageId"`
+	State         string                       `json:"state"`
+	Health        string                       `json:"health,omitempty"`
+	HealthLogs    []ShellDockerHealthLog       `json:"healthLogs,omitempty"`
+	Created       string                       `json:"created,omitempty"`
+	StartedAt     string                       `json:"startedAt,omitempty"`
+	FinishedAt    string                       `json:"finishedAt,omitempty"`
+	RestartCount  int                          `json:"restartCount"`
+	RestartPolicy string                       `json:"restartPolicy,omitempty"`
+	OOMKilled     bool                         `json:"oomKilled"`
+	ExitCode      int                          `json:"exitCode"`
+	Entrypoint    []string                     `json:"entrypoint,omitempty"`
+	Cmd           []string                     `json:"cmd,omitempty"`
+	WorkingDir    string                       `json:"workingDir,omitempty"`
+	User          string                       `json:"user,omitempty"`
+	Env           []string                     `json:"env"`
+	Mounts        []ShellDockerMount           `json:"mounts"`
+	Networks      []ShellDockerNetworkEndpoint `json:"networks"`
+	Ports         []ShellDockerPort            `json:"ports"`
+	Labels        map[string]string            `json:"labels,omitempty"`
+	RawJSON       string                       `json:"rawJson,omitempty"`
+	Error         string                       `json:"error,omitempty"`
 }

@@ -1,11 +1,23 @@
 <template>
   <div class="docker-ct-table">
     <div class="docker-ct-head" role="row">
-      <span class="c1">容器</span>
+      <button type="button" class="c1 ct-sort-head" @click="toggleSort('name')">
+        容器<span v-if="sortKey === 'name'" class="ct-sort-ind">{{ sortDir === 'asc' ? '↑' : '↓' }}</span>
+      </button>
       <span class="c2">镜像</span>
-      <span class="c3">CPU / 内存</span>
+      <span class="c3 ct-sort-group">
+        <button type="button" class="ct-sort-head" @click="toggleSort('cpu')">
+          CPU<span v-if="sortKey === 'cpu'" class="ct-sort-ind">{{ sortDir === 'asc' ? '↑' : '↓' }}</span>
+        </button>
+        <span class="ct-sort-slash">/</span>
+        <button type="button" class="ct-sort-head" @click="toggleSort('mem')">
+          内存<span v-if="sortKey === 'mem'" class="ct-sort-ind">{{ sortDir === 'asc' ? '↑' : '↓' }}</span>
+        </button>
+      </span>
       <span class="c4">端口</span>
-      <span class="c5">运行</span>
+      <button type="button" class="c5 ct-sort-head" @click="toggleSort('uptime')">
+        运行<span v-if="sortKey === 'uptime'" class="ct-sort-ind">{{ sortDir === 'asc' ? '↑' : '↓' }}</span>
+      </button>
       <span class="c6">操作</span>
     </div>
     <div
@@ -18,7 +30,17 @@
       <div class="c1 ct-name-cell">
         <span class="ct-status-dot" :class="`is-${c.state}`" :title="stateLabel(c.state)" :aria-label="stateLabel(c.state)" />
         <div class="ct-name-wrap">
-          <span class="ct-name" :title="c.name">{{ c.name || '—' }}</span>
+          <div class="ct-name-line">
+            <button type="button" class="ct-name ct-name-btn" :title="`${c.name}（点击查看详情）`" @click="$emit('inspect', c)">
+              {{ c.name || '—' }}
+            </button>
+            <span
+              v-if="healthLabel(c.health)"
+              class="ct-health"
+              :class="`is-${c.health}`"
+              :title="`健康检查：${healthLabel(c.health)}`"
+            >{{ healthLabel(c.health) }}</span>
+          </div>
           <div class="ct-meta">
             <span v-if="c.project" class="ct-project">{{ c.project }}</span>
             <span v-if="c.workDir" class="ct-dir" :title="c.workDir">{{ c.workDir }}</span>
@@ -33,6 +55,7 @@
       <div class="c4 ct-ports" :title="portText(c.ports)">{{ portText(c.ports) || '—' }}</div>
       <div class="c5 ct-uptime">{{ isRunning(c.state) ? formatUptimeZh(c.uptimeSec) : stateLabel(c.state) }}</div>
       <div class="c6 ct-actions">
+        <button type="button" class="ct-action" :disabled="busyId === c.id" @click="$emit('inspect', c)">详情</button>
         <button type="button" class="ct-action" :disabled="busyId === c.id" @click="$emit('terminal', c)">终端</button>
         <button type="button" class="ct-action" :disabled="busyId === c.id" @click="$emit('logs', c)">日志</button>
         <button
@@ -78,7 +101,7 @@
 
 <script>
 import { MoreFilled } from '@element-plus/icons-vue'
-import { stateLabel, isRunning, portText, cpuText, formatUptimeZh, shortImageId } from '../../utils/dockerFormat'
+import { stateLabel, healthLabel, isRunning, portText, cpuText, formatUptimeZh, shortImageId } from '../../utils/dockerFormat'
 
 export default {
   name: 'DockerContainerTable',
@@ -86,12 +109,17 @@ export default {
   props: {
     containers: { type: Array, default: () => [] },
     busyId: { type: String, default: '' },
+    sortKey: { type: String, default: '' },
+    sortDir: { type: String, default: 'desc' },
   },
-  emits: ['action', 'logs', 'terminal'],
+  emits: ['action', 'logs', 'terminal', 'inspect', 'sort'],
   setup() {
-    return { stateLabel, isRunning, portText, cpuText, formatUptimeZh }
+    return { stateLabel, healthLabel, isRunning, portText, cpuText, formatUptimeZh }
   },
   methods: {
+    toggleSort(key) {
+      this.$emit('sort', key)
+    },
     displayImage(c) {
       const img = c.image || ''
       // sha256:… 或被截断的镜像 ID 原样显示（截断显示更友好）
@@ -151,12 +179,78 @@ export default {
 .ct-status-dot.is-created,
 .ct-status-dot.is-dead { background: #6b7280; }
 .ct-name-wrap { min-width: 0; }
+.ct-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .ct-name {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fd-text, #e5e7eb);
+}
+.ct-name-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ct-name-btn:hover {
+  color: var(--fd-accent, #60a5fa);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ct-health {
+  flex: none;
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+.ct-health.is-healthy {
+  background: color-mix(in srgb, #34d399 16%, transparent);
+  color: #34d399;
+}
+.ct-health.is-unhealthy {
+  background: color-mix(in srgb, #f87171 18%, transparent);
+  color: #f87171;
+}
+.ct-health.is-starting {
+  background: color-mix(in srgb, #fbbf24 16%, transparent);
+  color: #fbbf24;
+}
+.ct-sort-head {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  text-align: left;
+}
+.ct-sort-head:hover {
+  color: var(--fd-text, #e5e7eb);
+}
+.ct-sort-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ct-sort-slash {
+  opacity: 0.45;
+}
+.ct-sort-ind {
+  color: var(--fd-accent, #60a5fa);
+  font-size: 11px;
 }
 .ct-meta {
   display: flex;
