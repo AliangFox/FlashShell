@@ -251,7 +251,7 @@
 </template>
 
 <script>
-import { ref, shallowRef, triggerRef, reactive, computed, watch, onMounted, onUnmounted, nextTick, defineAsyncComponent } from "vue";
+import { ref, shallowRef, reactive, computed, watch, onMounted, onUnmounted, nextTick, defineAsyncComponent } from "vue";
 import { ElMessage, ElMessageBox, ElNotification } from "element-plus";
 import { h } from "vue";
 import * as App from "../wailsjs/go/app/App";
@@ -330,11 +330,10 @@ export default {
     // 终端输出行数上限，防止内存增长过快（可由系统设置覆盖）
     const maxOutputLines = ref(TASK_OUTPUT_MAX_LINES);
 
-    const enforceOutputLimit = (trigger = true) => {
+    const enforceOutputLimit = () => {
       const overflow = outputLines.value.length - maxOutputLines.value;
       if (overflow > 0) {
-        outputLines.value.splice(0, overflow);
-        if (trigger) triggerRef(outputLines);
+        outputLines.value = outputLines.value.slice(overflow);
       }
     };
 
@@ -1203,9 +1202,8 @@ export default {
       }
     };
 
-    // 处理单行输出（不直接触发响应式，由 flushPendingOutput 按帧统一提交）
-    const applyOutputLine = (line) => {
-      const arr = outputLines.value;
+    // 处理单行输出（写入给定数组，由 flushPendingOutput 按帧整体替换 shallowRef 引用）
+    const applyOutputLine = (arr, line) => {
       if (line.startsWith('PROGRESS_UPDATE:')) {
         const parts = line.split(':');
         if (parts.length >= 3) {
@@ -1234,11 +1232,13 @@ export default {
       if (!pendingOutputRaw.length) return;
       const batch = pendingOutputRaw;
       pendingOutputRaw = [];
+      // 浅拷贝生成新数组引用赋给 shallowRef，既避免深层 Proxy，又确保子组件 TerminalOutput 的 prop 变更 100% 触发更新
+      const next = outputLines.value.slice();
       for (let i = 0; i < batch.length; i++) {
-        applyOutputLine(batch[i]);
+        applyOutputLine(next, batch[i]);
       }
-      enforceOutputLimit(false);
-      triggerRef(outputLines);
+      const overflow = next.length - maxOutputLines.value;
+      outputLines.value = overflow > 0 ? next.slice(overflow) : next;
     };
 
     const appendOutputLine = (line) => {

@@ -53,7 +53,7 @@
 </template>
 
 <script>
-import { ref, shallowRef, triggerRef, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as App from '../../../wailsjs/go/app/App'
 import { EventsOn } from '../../../wailsjs/runtime/runtime'
@@ -102,14 +102,8 @@ export default {
 
     const appendLines = (batch) => {
       if (!batch || !batch.length) return
-      const arr = lines.value
-      for (let i = 0; i < batch.length; i++) {
-        arr.push(batch[i])
-      }
-      if (arr.length > MAX_LINES) {
-        arr.splice(0, arr.length - MAX_LINES)
-      }
-      triggerRef(lines)
+      const next = lines.value.concat(batch)
+      lines.value = next.length > MAX_LINES ? next.slice(next.length - MAX_LINES) : next
     }
 
     const scrollToBottom = (force = false) => {
