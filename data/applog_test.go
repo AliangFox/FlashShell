@@ -85,6 +85,8 @@ func TestAppLogSessionHeadersIncludeVersionAndMode(t *testing.T) {
 		t.Fatalf("InitAppLog: %v", err)
 	}
 	crashPath := CurrentCrashLogPath()
+	// crash.log 懒写启动头：写入首条崩溃时才落盘 version/mode 会话头
+	LogCrash("window.error", "synthetic crash", "")
 	CloseAppLog()
 
 	for _, p := range []string{path, crashPath} {
@@ -220,8 +222,8 @@ func TestInitAppLogRotatesStaleCrashLog(t *testing.T) {
 	if strings.Contains(string(cur), "CRASH [window.error] stale") {
 		t.Fatalf("stale crash entries not rotated out: %s", cur)
 	}
-	if !strings.Contains(string(cur), "crash log") {
-		t.Fatalf("missing crash.log session header: %s", cur)
+	if len(cur) != 0 {
+		t.Fatalf("expected empty crash.log when no crash happened, got: %q", string(cur))
 	}
 }
 
@@ -289,6 +291,7 @@ func resetAppLogStateForTest() {
 	appCrashLogPath = ""
 	appCrashLogDay = ""
 	appCrashLogWriter = nil
+	appCrashHeaderWritten = false
 	origStdout = nil
 	origStderr = nil
 	logPipeW = nil

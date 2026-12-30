@@ -291,7 +291,7 @@
 </template>
 
 <script>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { Connection, SwitchButton, ArrowDown } from '@element-plus/icons-vue'
 import { EventsOn } from '../../../wailsjs/runtime/runtime'
 import * as App from '../../../wailsjs/go/app/App'
@@ -329,7 +329,7 @@ export default {
   },
   emits: ['toggle-connection'],
   setup(props) {
-    const snapshot = ref(null)
+    const snapshot = shallowRef(null)
     const loading = ref(false)
     const intervalMs = ref(DEFAULT_INTERVAL_MS)
     const netHistory = ref([])
@@ -337,16 +337,16 @@ export default {
     const netIfaces = ref([])
     const sysinfoOpen = ref(false)
     const sysinfoLoading = ref(false)
-    const sysinfo = ref(null)
+    const sysinfo = shallowRef(null)
     const sysinfoError = ref('')
     const monitorTab = ref('overview')
-    const processList = ref([])
+    const processList = shallowRef([])
     const processLoading = ref(false)
     const processError = ref('')
-    const portList = ref([])
+    const portList = shallowRef([])
     const portsLoading = ref(false)
     const portsError = ref('')
-    const diskList = ref([])
+    const diskList = shallowRef([])
     const diskLoading = ref(false)
     const diskError = ref('')
     let timer = null

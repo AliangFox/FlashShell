@@ -135,7 +135,7 @@
 </template>
 
 <script>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Search, Refresh } from '@element-plus/icons-vue'
 import * as App from '../../../wailsjs/go/app/App'
@@ -190,9 +190,9 @@ export default {
     const query = ref('')
     const intervalMs = ref(5000)
 
-    const containersData = ref(null)
-    const imagesData = ref(null)
-    const diskData = ref(null)
+    const containersData = shallowRef(null)
+    const imagesData = shallowRef(null)
+    const diskData = shallowRef(null)
 
     const loading = ref(false)
     const loadingSection = ref(false)

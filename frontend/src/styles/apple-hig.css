@@ -276,12 +276,9 @@ body,
    3. 材质：结构性 chrome 半透明 + 模糊；交互元件保持实色
    ========================================================================== */
 
-/* 首页顶栏下面还有内容滚过，可以用材质。
-   Shell 标签行和终端是上下相邻，不是叠在一起，模糊会把终端黑边糊到标签底下，看起来像阴影。 */
+/* 常驻顶部栏避免大面积 backdrop-filter 常驻 GPU IOSurface */
 :where(.topbar) {
-  background: var(--material-chrome-bg);
-  backdrop-filter: var(--material-chrome-blur);
-  -webkit-backdrop-filter: var(--material-chrome-blur);
+  background: var(--surface);
   border-bottom: 1px solid var(--material-hairline);
 }
 
@@ -292,9 +289,9 @@ body,
   box-shadow: none;
 }
 
-/* 弹层：功能层采用 Liquid Glass 材质，带顶边细高光模拟受光；内容层不叠毛玻璃 */
+/* 弹层：功能层采用 Liquid Glass 材质，带顶边细高光模拟受光；常驻条不叠毛玻璃 */
 :where(.el-popper, .el-dropdown__popper, .el-select__popper, .el-tooltip__popper,
-  .pane-ctx-menu, .ctx-menu, .dropdown, .tab-menu, .shell-aux-bars) {
+  .pane-ctx-menu, .ctx-menu, .dropdown, .tab-menu) {
   background: var(--material-popover-bg);
   backdrop-filter: var(--material-popover-blur);
   -webkit-backdrop-filter: var(--material-popover-blur);

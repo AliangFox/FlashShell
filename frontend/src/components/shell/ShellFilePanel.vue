@@ -473,7 +473,7 @@
 </template>
 
 <script>
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as App from '../../../wailsjs/go/app/App'
 import { EventsOn } from '../../../wailsjs/runtime/runtime'
@@ -563,7 +563,7 @@ export default {
     const pathSuggestIndex = ref(-1)
     const cwd = ref('')
     const pathDraft = ref('')
-    const entries = ref([])
+    const entries = shallowRef([])
     const nameFilter = ref('')
     const sortKey = ref('name')
     const sortAsc = ref(true)

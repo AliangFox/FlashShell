@@ -26,21 +26,22 @@ const (
 	AppCrashLogRetentionDays = 30
 	// AppLogRetentionDays 自动清理保留天数
 	AppLogRetentionDays  = 5
-	appLogHeartbeatEvery = 30 * time.Second
+	appLogHeartbeatEvery = 5 * time.Minute
 	maxCrashMessageBytes = 2048
 	maxCrashStackBytes   = 8192
 )
 
 var (
-	appLogMu          sync.Mutex
-	appLogFile        *os.File
-	appLogDir         string
-	appLogPath        string
-	appLogWriter      io.Writer
-	appCrashLogFile   *os.File
-	appCrashLogPath   string
-	appCrashLogDay    string
-	appCrashLogWriter io.Writer
+	appLogMu              sync.Mutex
+	appLogFile            *os.File
+	appLogDir             string
+	appLogPath            string
+	appLogWriter          io.Writer
+	appCrashLogFile       *os.File
+	appCrashLogPath       string
+	appCrashLogDay        string
+	appCrashLogWriter     io.Writer
+	appCrashHeaderWritten bool
 	origStdout        *os.File
 	origStderr        *os.File
 	logPipeW          *os.File
@@ -120,6 +121,7 @@ func openCrashLogLocked(dir string, now time.Time) (*os.File, error) {
 		appCrashLogFile = nil
 		appCrashLogWriter = nil
 		appCrashLogPath = ""
+		appCrashHeaderWritten = false
 		rotateCrashLogLocked(dir, appCrashLogDay, today)
 		appCrashLogDay = ""
 	} else if appCrashLogDay == "" {
@@ -135,10 +137,9 @@ func openCrashLogLocked(dir string, now time.Time) (*os.File, error) {
 	appCrashLogPath = path
 	appCrashLogWriter = &lockedWriter{w: f}
 	appCrashLogDay = today
-	// 每次打开都留一条分隔行；版本和运行模式帮助区分生产错误与 wails dev 热更新中间态
-	_, _ = fmt.Fprintf(f, "======== crash log %s pid=%d %s ========\n", now.Format("2006-01-02 15:04:05"), os.Getpid(), AppBuildDescription())
-	_ = f.Sync()
-	// 运行时 fatal / 未捕获 goroutine panic 写入独立 crash.log（不混入 heartbeat）
+	appCrashHeaderWritten = false
+	// 不再在启动时预写分隔头，避免无崩溃时产生 0 异常的空归档文件；
+	// 仍提前绑定给 Go runtime 保证 fatal/未捕获 panic 能直接落盘。
 	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 	return f, nil
 }
@@ -179,9 +180,22 @@ func rotateCrashLogLocked(dir, day, today string) {
 	_ = os.Remove(path)
 }
 
+// isWailsBindingsProcess 判断当前进程是否为 wails build/dev 绑定生成阶段的短命无头进程，
+// 避免把几十 KB 的 "Converting type ..." 绑定生成日志写入正式运行日志。
+func isWailsBindingsProcess() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(filepath.Base(exe)), "wailsbindings")
+}
+
 // InitAppLog 在配置目录 logs/ 下按天打开日志，将 stdout/stderr 镜像到文件，并清理过期文件。
 // 路径固定，不提供自定义；失败时不影响应用继续启动。
 func InitAppLog() (string, error) {
+	if isWailsBindingsProcess() {
+		return "", nil
+	}
 	appLogMu.Lock()
 	defer appLogMu.Unlock()
 	if appLogFile != nil {
@@ -398,6 +412,10 @@ func LogCrash(source, message, stack string) {
 	if cw == nil && cf != nil {
 		cw = cf
 	}
+	needCrashHeader := cw != nil && !appCrashHeaderWritten
+	if needCrashHeader {
+		appCrashHeaderWritten = true
+	}
 	appLogMu.Unlock()
 	if w == nil && cw == nil {
 		return
@@ -413,6 +431,10 @@ func LogCrash(source, message, stack string) {
 	entry := b.String()
 
 	if cw != nil {
+		if needCrashHeader {
+			header := fmt.Sprintf("======== crash log %s pid=%d %s ========\n", stamp, os.Getpid(), AppBuildDescription())
+			_, _ = io.WriteString(cw, header)
+		}
 		_, _ = io.WriteString(cw, entry)
 		if cf != nil {
 			_ = cf.Sync()

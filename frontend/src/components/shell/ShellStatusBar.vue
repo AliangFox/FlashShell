@@ -116,9 +116,8 @@ export default {
   height: auto;
   padding: 2px 4px;
   border-radius: 10px;
-  background: var(--material-popover-bg, color-mix(in oklch, var(--surface) 88%, transparent));
-  backdrop-filter: var(--material-popover-blur, blur(20px) saturate(175%));
-  -webkit-backdrop-filter: var(--material-popover-blur, blur(20px) saturate(175%));
+  /* 悬浮在高频刷新的终端上方，避免 backdrop-filter 触发每帧离屏重采样与 GPU IOSurface 占用 */
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
   border: 1px solid var(--material-hairline, var(--border));
   box-shadow:
     0 1px 0 var(--material-sheen, transparent) inset,
