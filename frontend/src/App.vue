@@ -1265,6 +1265,21 @@ export default {
       appendOutputLine(line);
     };
 
+    const handleOutputLines = (lines) => {
+      if (!Array.isArray(lines) || lines.length === 0) {
+        return;
+      }
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (typeof line === 'string' && line.length > 0) {
+          pendingOutputRaw.push(line);
+        }
+      }
+      if (pendingOutputRaw.length > 0 && !outputFlushRaf) {
+        outputFlushRaf = requestAnimationFrame(flushPendingOutput);
+      }
+    };
+
     const handleOutputClear = () => {
       resetOutputLines();
     };
@@ -1682,6 +1697,7 @@ export default {
 
       // 监听输出与执行状态事件（替代轮询）
       EventsOn("output:line", handleOutputLine);
+      EventsOn("output:lines", handleOutputLines);
       EventsOn("output:clear", handleOutputClear);
       EventsOn("execution:status", handleExecutionStatus);
       EventsOn("execution:open-shell", handleExecutionOpenShell);
@@ -2126,6 +2142,7 @@ export default {
           "system-settings:changed",
           "shortcuts:changed",
           "output:line",
+          "output:lines",
           "output:clear",
           "execution:status",
           "app:confirm-quit",

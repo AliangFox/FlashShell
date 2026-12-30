@@ -1074,8 +1074,15 @@ export default {
       if (!panel) filePanelExpanded.value = false
     })
 
-    watch(() => props.workspaceSessions, async (sessions) => {
-      const alive = new Set((sessions || []).map((s) => s?.machineName).filter(Boolean))
+    const sessionConnSignature = computed(() =>
+      (props.workspaceSessions || [])
+        .map((s) => `${s?.machineName || ''}:${s?.connected ? 1 : 0}`)
+        .join('|'),
+    )
+
+    watch(sessionConnSignature, async () => {
+      const sessions = props.workspaceSessions || []
+      const alive = new Set(sessions.map((s) => s?.machineName).filter(Boolean))
       for (const name of Object.keys(ptyCwds)) {
         if (!alive.has(name)) {
           delete ptyCwds[name]
@@ -1087,7 +1094,7 @@ export default {
         if (!alive.has(name)) delete sftpCwds[name]
       }
       filePanelRef.value?.pruneCaches?.(alive)
-      for (const s of sessions || []) {
+      for (const s of sessions) {
         if (s?.machineName && s.connected && !ptyCwds[s.machineName]) {
           const home = await ensurePtyCwd(s.machineName)
           if (!cwdHints[s.machineName]) {
@@ -1095,7 +1102,7 @@ export default {
           }
         }
       }
-    }, { immediate: true, deep: true })
+    }, { immediate: true })
 
     watch(() => props.openSessionCount, async () => {
       await loadHistory()

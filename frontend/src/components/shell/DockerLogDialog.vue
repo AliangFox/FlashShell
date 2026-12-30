@@ -53,7 +53,7 @@
 </template>
 
 <script>
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, shallowRef, triggerRef, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as App from '../../../wailsjs/go/app/App'
 import { EventsOn } from '../../../wailsjs/runtime/runtime'
@@ -78,7 +78,7 @@ export default {
   },
   emits: ['update:modelValue'],
   setup(props, { emit }) {
-    const lines = ref([])
+    const lines = shallowRef([])
     const streamId = ref('')
     const follow = ref(false)
     const streamFollow = ref(false)
@@ -100,11 +100,16 @@ export default {
     )
     const text = computed(() => filteredLines.value.join('\n'))
 
-    const appendLine = (line) => {
-      lines.value.push(line)
-      if (lines.value.length > MAX_LINES) {
-        lines.value = lines.value.slice(lines.value.length - MAX_LINES)
+    const appendLines = (batch) => {
+      if (!batch || !batch.length) return
+      const arr = lines.value
+      for (let i = 0; i < batch.length; i++) {
+        arr.push(batch[i])
       }
+      if (arr.length > MAX_LINES) {
+        arr.splice(0, arr.length - MAX_LINES)
+      }
+      triggerRef(lines)
     }
 
     const scrollToBottom = (force = false) => {
@@ -221,7 +226,11 @@ export default {
       document.addEventListener('visibilitychange', onVisibilityChange)
       offLogs = EventsOn('docker:logs', (payload) => {
         if (!payload || payload.streamId !== streamId.value) return
-        appendLine(payload.line ?? '')
+        if (Array.isArray(payload.lines)) {
+          appendLines(payload.lines)
+        } else {
+          appendLines([payload.line ?? ''])
+        }
         scrollToBottom(initialScrollPending)
       })
       offLogEnd = EventsOn('docker:logs-end', (payload) => {

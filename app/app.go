@@ -65,6 +65,7 @@ type App struct {
 	lastWinToggleAt        time.Time
 	dockerLogMu            sync.Mutex
 	dockerLogs             map[string]*dockerLogStream
+	shellDataBatch         *shellDataBatcher
 
 	nginxCertOnce sync.Once
 	nginxCert     *nginxCertRuntime
@@ -96,6 +97,14 @@ func NewApp(sessionID string) *App {
 		shellCwds:       make(map[string]string),
 		dockerLogs:      make(map[string]*dockerLogStream),
 	}
+	app.shellDataBatch = newShellDataBatcher(shellDataBatchWindow, shellDataBatchMaxBytes, func(machineName string, data []byte) {
+		if app.ctx != nil && len(data) > 0 {
+			wailsRuntime.EventsEmit(app.ctx, "shell:data", map[string]interface{}{
+				"machineName": machineName,
+				"data":        base64.StdEncoding.EncodeToString(data),
+			})
+		}
+	})
 	app.applyProxyFromConfig()
 	app.applySSHHandshakeFromConfig()
 	app.applyShellCommandHistoryMaxFromConfig()
@@ -228,6 +237,9 @@ func (a *App) ConfirmQuit() {
 // Shutdown is called during application termination
 func (a *App) Shutdown(ctx context.Context) {
 	data.AppLogf("Shutdown")
+	if a.shellDataBatch != nil {
+		a.shellDataBatch.Close()
+	}
 	close(a.outputIngress)
 }
 
@@ -236,13 +248,63 @@ func (a *App) setupSubProjectRunner() {
 }
 
 func (a *App) outputEventLoop() {
-	for msg := range a.outputIngress {
-		select {
-		case a.outputChannel <- msg:
-		default:
+	const (
+		batchWindow = 16 * time.Millisecond
+		batchMax    = 64
+	)
+	flush := func(batch []string) {
+		if len(batch) == 0 || a.ctx == nil {
+			return
 		}
-		if a.ctx != nil {
-			wailsRuntime.EventsEmit(a.ctx, "output:line", msg)
+		if len(batch) == 1 {
+			wailsRuntime.EventsEmit(a.ctx, "output:line", batch[0])
+			return
+		}
+		wailsRuntime.EventsEmit(a.ctx, "output:lines", batch)
+	}
+
+	var batch []string
+	var timer *time.Timer
+	var timerCh <-chan time.Time
+	stopTimer := func() {
+		if timer != nil {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer = nil
+			timerCh = nil
+		}
+	}
+
+	for {
+		select {
+		case msg, ok := <-a.outputIngress:
+			if !ok {
+				stopTimer()
+				flush(batch)
+				return
+			}
+			select {
+			case a.outputChannel <- msg:
+			default:
+			}
+			batch = append(batch, msg)
+			if len(batch) >= batchMax {
+				stopTimer()
+				flush(batch)
+				batch = nil
+			} else if timer == nil {
+				timer = time.NewTimer(batchWindow)
+				timerCh = timer.C
+			}
+		case <-timerCh:
+			timer = nil
+			timerCh = nil
+			flush(batch)
+			batch = nil
 		}
 	}
 }
@@ -285,6 +347,9 @@ func (a *App) shellHandlerFor(machineName string) machine.ShellOutputHandler {
 			go a.emitShellSessions()
 		},
 		OnClose: func() {
+			if a.shellDataBatch != nil && machineName != "" {
+				a.shellDataBatch.Flush(machineName)
+			}
 			if machineName != "" {
 				userInitiated := a.consumeShellUserDisconnect(machineName)
 				if machine.IsLocalShellID(machineName) {
@@ -310,12 +375,17 @@ func (a *App) shellHandlerFor(machineName string) machine.ShellOutputHandler {
 }
 
 func (a *App) pushShellData(machineName string, data []byte) {
-	if a.ctx != nil && len(data) > 0 {
-		wailsRuntime.EventsEmit(a.ctx, "shell:data", map[string]interface{}{
-			"machineName": machineName,
-			"data":        base64.StdEncoding.EncodeToString(data),
-		})
+	if a.ctx == nil || len(data) == 0 {
+		return
 	}
+	if a.shellDataBatch != nil {
+		a.shellDataBatch.Push(machineName, data)
+		return
+	}
+	wailsRuntime.EventsEmit(a.ctx, "shell:data", map[string]interface{}{
+		"machineName": machineName,
+		"data":        base64.StdEncoding.EncodeToString(data),
+	})
 }
 
 func (a *App) pushShellCwd(machineName, cwd string) {

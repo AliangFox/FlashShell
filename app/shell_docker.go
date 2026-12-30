@@ -13,6 +13,11 @@ import (
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+const (
+	dockerLogBatchWindow = 20 * time.Millisecond
+	dockerLogBatchMax    = 200
+)
+
 // dockerLogStream 一条容器日志跟随流的运行时状态。
 type dockerLogStream struct {
 	id          string
@@ -22,6 +27,8 @@ type dockerLogStream struct {
 	stop        func()
 	mu          sync.Mutex
 	stopped     bool
+	pending     []string
+	flushTimer  *time.Timer
 }
 
 var dockerLogSeq uint64
@@ -171,10 +178,46 @@ func (a *App) StartContainerLogs(machineName, containerID string, opts define.Sh
 		aux:         aux,
 	}
 
+	flushStream := func() {
+		stream.mu.Lock()
+		if stream.flushTimer != nil {
+			stream.flushTimer.Stop()
+			stream.flushTimer = nil
+		}
+		batch := stream.pending
+		stream.pending = nil
+		stopped := stream.stopped
+		stream.mu.Unlock()
+		if !stopped && len(batch) > 0 {
+			a.emitDockerLogBatch(streamID, batch)
+		}
+	}
+
 	sink := func(line string) {
-		a.emitDockerLogChunk(streamID, line)
+		var toEmit []string
+		stream.mu.Lock()
+		if stream.stopped {
+			stream.mu.Unlock()
+			return
+		}
+		stream.pending = append(stream.pending, line)
+		if len(stream.pending) >= dockerLogBatchMax {
+			if stream.flushTimer != nil {
+				stream.flushTimer.Stop()
+				stream.flushTimer = nil
+			}
+			toEmit = stream.pending
+			stream.pending = nil
+		} else if stream.flushTimer == nil {
+			stream.flushTimer = time.AfterFunc(dockerLogBatchWindow, flushStream)
+		}
+		stream.mu.Unlock()
+		if len(toEmit) > 0 {
+			a.emitDockerLogBatch(streamID, toEmit)
+		}
 	}
 	onEnd := func(runErr error) {
+		flushStream()
 		stream.mu.Lock()
 		already := stream.stopped
 		stream.mu.Unlock()
@@ -197,6 +240,11 @@ func (a *App) StartContainerLogs(machineName, containerID string, opts define.Sh
 	stream.stop = func() {
 		stream.mu.Lock()
 		stream.stopped = true
+		if stream.flushTimer != nil {
+			stream.flushTimer.Stop()
+			stream.flushTimer = nil
+		}
+		stream.pending = nil
 		stream.mu.Unlock()
 		stop()
 	}
@@ -213,13 +261,13 @@ func (a *App) StopContainerLogs(streamID string) error {
 	return nil
 }
 
-func (a *App) emitDockerLogChunk(streamID, line string) {
-	if a.ctx == nil {
+func (a *App) emitDockerLogBatch(streamID string, lines []string) {
+	if a.ctx == nil || len(lines) == 0 {
 		return
 	}
 	wailsRuntime.EventsEmit(a.ctx, "docker:logs", map[string]interface{}{
 		"streamId": streamID,
-		"line":     line,
+		"lines":    lines,
 	})
 }
 
