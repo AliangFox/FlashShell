@@ -251,7 +251,7 @@
 </template>
 
 <script>
-import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick, defineAsyncComponent } from "vue";
+import { ref, shallowRef, triggerRef, reactive, computed, watch, onMounted, onUnmounted, nextTick, defineAsyncComponent } from "vue";
 import { ElMessage, ElMessageBox, ElNotification } from "element-plus";
 import { h } from "vue";
 import * as App from "../wailsjs/go/app/App";
@@ -313,7 +313,9 @@ export default {
     const { isDark, themeMode, terminalPreset, shellFontSize, loadTheme, applyThemeSettings, saveTheme } = useTheme();
     const projects = ref([]);
     const subProjects = ref([]);
-    const outputLines = ref([]);
+    const outputLines = shallowRef([]);
+    let pendingOutputRaw = [];
+    let outputFlushRaf = 0;
     const lastRemoteFailure = ref(null);
     const selectedProject = ref(null);
     const selectedSubProject = ref(null);
@@ -328,11 +330,21 @@ export default {
     // 终端输出行数上限，防止内存增长过快（可由系统设置覆盖）
     const maxOutputLines = ref(TASK_OUTPUT_MAX_LINES);
 
-    const enforceOutputLimit = () => {
+    const enforceOutputLimit = (trigger = true) => {
       const overflow = outputLines.value.length - maxOutputLines.value;
       if (overflow > 0) {
         outputLines.value.splice(0, overflow);
+        if (trigger) triggerRef(outputLines);
       }
+    };
+
+    const resetOutputLines = () => {
+      if (outputFlushRaf) {
+        cancelAnimationFrame(outputFlushRaf);
+        outputFlushRaf = 0;
+      }
+      pendingOutputRaw = [];
+      outputLines.value = [];
     };
 
     const applyTaskOutputMaxLines = (n) => {
@@ -1064,7 +1076,7 @@ export default {
       }
 
       try {
-        outputLines.value = [];
+        resetOutputLines();
         lastRemoteFailure.value = null;
         await App.ExecuteSubProject(
           subProject.projectName,
@@ -1094,7 +1106,7 @@ export default {
     const dryRunSubProject = async (subProject) => {
       if (!selectedProject.value) return;
       try {
-        outputLines.value = [];
+        resetOutputLines();
         lastRemoteFailure.value = null;
         await App.DryRunSubProject(subProject.projectName, subProject.name);
       } catch (error) {
@@ -1136,7 +1148,7 @@ export default {
       const commandName = payload?.commandName || payload?.command?.name
       if (!projectName || !subProjectName || !commandName) return
       try {
-        outputLines.value = []
+        resetOutputLines()
         lastRemoteFailure.value = null
         await App.ExecuteCommand(projectName, subProjectName, commandName)
       } catch (error) {
@@ -1191,8 +1203,9 @@ export default {
       }
     };
 
-    // 处理单行输出
-    const appendOutputLine = (line) => {
+    // 处理单行输出（不直接触发响应式，由 flushPendingOutput 按帧统一提交）
+    const applyOutputLine = (line) => {
+      const arr = outputLines.value;
       if (line.startsWith('PROGRESS_UPDATE:')) {
         const parts = line.split(':');
         if (parts.length >= 3) {
@@ -1202,19 +1215,37 @@ export default {
           progressItem.progressID = progressID;
           progressItem.isSuccess = !progressText.includes('传输完成');
 
-          for (let i = outputLines.value.length - 1; i >= 0; i--) {
-            if (outputLines.value[i].isProgress && outputLines.value[i].progressID === progressID) {
-              outputLines.value[i] = progressItem;
+          for (let i = arr.length - 1; i >= 0; i--) {
+            if (arr[i].isProgress && arr[i].progressID === progressID) {
+              arr[i] = progressItem;
               return;
             }
           }
-          outputLines.value.push(progressItem);
+          arr.push(progressItem);
         }
         return;
       }
 
-      outputLines.value.push(newProcessedOutput(line));
-      enforceOutputLimit();
+      arr.push(newProcessedOutput(line));
+    };
+
+    const flushPendingOutput = () => {
+      outputFlushRaf = 0;
+      if (!pendingOutputRaw.length) return;
+      const batch = pendingOutputRaw;
+      pendingOutputRaw = [];
+      for (let i = 0; i < batch.length; i++) {
+        applyOutputLine(batch[i]);
+      }
+      enforceOutputLimit(false);
+      triggerRef(outputLines);
+    };
+
+    const appendOutputLine = (line) => {
+      pendingOutputRaw.push(line);
+      if (!outputFlushRaf) {
+        outputFlushRaf = requestAnimationFrame(flushPendingOutput);
+      }
     };
 
     const newProcessedOutput = (line, isProgress = false) => {
@@ -1235,7 +1266,7 @@ export default {
     };
 
     const handleOutputClear = () => {
-      outputLines.value = [];
+      resetOutputLines();
     };
 
     const handleExecutionStatus = (currentStatus) => {
@@ -1275,7 +1306,7 @@ export default {
     // 清空输出
     const clearOutput = async () => {
       try {
-        outputLines.value = [];
+        resetOutputLines();
         await App.ClearOutput();
       } catch (error) {
         console.error("清空输出失败:", error);
@@ -2067,6 +2098,11 @@ export default {
     };
 
     onUnmounted(() => {
+      if (outputFlushRaf) {
+        cancelAnimationFrame(outputFlushRaf);
+        outputFlushRaf = 0;
+      }
+      pendingOutputRaw = [];
       document.removeEventListener('keydown', handleKeyDown, true);
       offOpenFileManager?.();
       try {

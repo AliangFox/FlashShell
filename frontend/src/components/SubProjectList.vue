@@ -819,9 +819,9 @@ export default {
 }
 
 .sp-row {
+    position: relative;
     display: flex;
     align-items: flex-start;
-    gap: 4px;
     padding: 0;
     border-radius: 0;
 }
@@ -835,8 +835,8 @@ export default {
     min-width: 0;
     display: flex;
     align-items: flex-start;
-    gap: 7px;
-    padding: 9px 4px 9px 10px;
+    gap: 6px;
+    padding: 9px 10px 9px 9px;
     border: none;
     background: transparent;
     color: inherit;
@@ -870,18 +870,23 @@ export default {
 
 .sp-title-line {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 6px;
+    /* 仅为右上角常驻执行按钮预留最小空间，避免挤压下方描述与关联行 */
+    padding-right: 28px;
 }
 
 .sp-name {
     font-size: 13px;
-    line-height: 1.35;
+    line-height: 1.38;
     font-weight: 600;
     color: var(--fg);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    word-break: break-word;
+    white-space: normal;
 }
 
 .sp-desc {
@@ -948,9 +953,8 @@ export default {
 }
 
 .sp-chain-target {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    word-break: break-word;
     min-width: 0;
     flex: 1;
 }
@@ -968,13 +972,23 @@ export default {
     50% { opacity: 0.4; transform: scale(0.82); }
 }
 
-/* 卡片右侧动作按钮：执行按钮常驻柔和可见，干跑按钮 hover 显现 */
+/* 卡片右侧动作按钮：右上角悬浮，平时仅占 1 个按钮位，hover 时干跑按钮向左浮现 */
 .card-actions {
-    flex-shrink: 0;
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    z-index: 2;
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 8px 8px 0 0;
+    padding: 0;
+    border-radius: 6px;
+}
+
+.sp-card:hover .card-actions,
+.sp-card.expanded .card-actions {
+    padding-left: 4px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
 }
 
 .card-act-btn {
@@ -989,7 +1003,6 @@ export default {
     transition: background-color var(--dur-instant, 90ms) var(--ease-standard, ease),
         color var(--dur-instant, 90ms) var(--ease-standard, ease),
         border-color var(--dur-instant, 90ms) var(--ease-standard, ease),
-        opacity var(--dur-instant, 90ms) var(--ease-standard, ease),
         transform var(--dur-instant, 90ms) var(--ease-standard, ease);
 }
 
@@ -1003,15 +1016,16 @@ export default {
 }
 
 .card-act-btn.dry-btn {
-    background: transparent;
+    display: none;
+    background: var(--surface);
     color: var(--muted);
-    opacity: 0;
+    border-color: var(--border);
 }
 
 .sp-card:hover .card-act-btn.dry-btn,
 .sp-card.expanded .card-act-btn.dry-btn,
 .card-act-btn.dry-btn:focus-visible {
-    opacity: 1;
+    display: grid;
 }
 
 .card-act-btn.dry-btn:hover:not(:disabled) {
