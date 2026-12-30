@@ -202,6 +202,8 @@ export function cloneNodeByPath(root, path) {
           name: sub.name,
           description: sub.description,
           workdir: sub.workdir,
+          next: Array.isArray(sub.next) ? sub.next : [],
+          nextDelay: Number(sub.nextDelay) || 0,
         })
       : null
   }
@@ -249,6 +251,11 @@ export function commitByPath(root, path, draft) {
     sub.name = draft.name ?? ''
     sub.description = draft.description ?? ''
     sub.workdir = draft.workdir ?? ''
+    sub.next = Array.isArray(draft.next)
+      ? draft.next.map((item) => String(item || '').trim()).filter(Boolean)
+      : []
+    const delay = Number(draft.nextDelay) || 0
+    sub.nextDelay = delay > 0 ? Math.round(delay) : 0
     return true
   }
   if (path.p != null) {

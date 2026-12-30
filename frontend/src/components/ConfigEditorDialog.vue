@@ -54,6 +54,7 @@
               @remove-step="removeStep"
               @reorder-command="reorderCommand"
               @reorder-step="reorderStep"
+              @jump-subproject="jumpToSubProject"
             />
             <TaskFlowDrawer
               v-if="drawerKind"
@@ -268,6 +269,31 @@ export default {
       navP.value = pIndex
       navS.value = sIndex
       editDraft.value = cloneNodeByPath(root.value, { p: pIndex, s: sIndex })
+    }
+
+    const jumpToSubProject = (targetRef) => {
+      const refStr = String(targetRef || '').trim()
+      if (!refStr) return
+      const projects = root.value?.projects || []
+      let targetProjIdx = navP.value
+      let targetSubName = refStr
+      const slashIdx = refStr.indexOf('/')
+      if (slashIdx > 0 && slashIdx < refStr.length - 1) {
+        const pName = refStr.slice(0, slashIdx).trim()
+        targetSubName = refStr.slice(slashIdx + 1).trim()
+        targetProjIdx = projects.findIndex((p) => p?.name === pName)
+      }
+      const proj = targetProjIdx != null && targetProjIdx >= 0 ? projects[targetProjIdx] : null
+      if (!proj || !Array.isArray(proj.subprojects)) {
+        ElMessage.warning(`未找到关联目标: ${refStr}`)
+        return
+      }
+      const sIdx = proj.subprojects.findIndex((s) => s?.name === targetSubName)
+      if (sIdx < 0) {
+        ElMessage.warning(`未找到关联子项目: ${refStr}`)
+        return
+      }
+      selectSub(targetProjIdx, sIdx)
     }
 
     const selectCommand = (cIndex) => {
@@ -628,6 +654,7 @@ export default {
       editDraft,
       selectProject,
       selectSub,
+      jumpToSubProject,
       selectCommand,
       selectStep,
       addCommand,

@@ -177,6 +177,34 @@
               <el-icon :size="14"><Plus /></el-icon>
             </button>
           </div>
+
+          <!-- 关联后续子项目可视化节点 -->
+          <template v-if="nextTargets.length > 0">
+            <div class="flow-connector flow-chain-connector">
+              <div class="connector-line dashed" />
+              <span v-if="nextDelaySec > 0" class="chain-delay-pill" title="执行完成后休眠等待时间">
+                休眠 {{ nextDelaySec }}s
+              </span>
+              <div class="connector-line dashed" />
+            </div>
+
+            <div class="stage-col chain-col">
+              <div class="stage-label chain-label">关联执行</div>
+              <div class="chain-card-stack">
+                <button
+                  v-for="target in nextTargets"
+                  :key="target"
+                  type="button"
+                  class="chain-target-card"
+                  :title="`点击跳转到 ${target}`"
+                  @click="$emit('jump-subproject', target)"
+                >
+                  <span class="chain-card-arrow">↳</span>
+                  <span class="chain-card-name">{{ target }}</span>
+                </button>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
     </template>
@@ -209,9 +237,20 @@ export default {
     'remove-step',
     'reorder-command',
     'reorder-step',
+    'jump-subproject',
   ],
   setup(props, { emit }) {
     const commands = computed(() => props.subProject?.commands || [])
+    const nextTargets = computed(() => {
+      const raw = props.subProject?.next
+      if (Array.isArray(raw)) return raw.map((s) => String(s || '').trim()).filter(Boolean)
+      if (typeof raw === 'string' && raw.trim()) return [raw.trim()]
+      return []
+    })
+    const nextDelaySec = computed(() => {
+      const n = Number(props.subProject?.nextDelay ?? props.subProject?.next_delay ?? 0)
+      return Number.isFinite(n) && n > 0 ? Math.round(n) : 0
+    })
     const dragKind = ref('')
     const dragCmdIndex = ref(null)
     const dropCmdIndex = ref(null)
@@ -383,6 +422,8 @@ export default {
 
     return {
       commands,
+      nextTargets,
+      nextDelaySec,
       dragKind,
       dragCmdIndex,
       dropCmdIndex,
@@ -797,5 +838,74 @@ export default {
   padding: 40px 24px;
   color: var(--app-text-muted);
   font-size: 13px;
+}
+
+.flow-chain-connector {
+  min-width: 72px;
+}
+
+.connector-line.dashed {
+  height: 0;
+  border-top: 1.5px dashed color-mix(in srgb, var(--app-accent-color, #60a5fa) 55%, transparent);
+  background: transparent;
+}
+
+.chain-delay-pill {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+  color: var(--app-accent-color, #60a5fa);
+  background: color-mix(in srgb, var(--app-accent-color, #60a5fa) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--app-accent-color, #60a5fa) 30%, transparent);
+  white-space: nowrap;
+}
+
+.chain-col {
+  min-width: 196px;
+}
+
+.chain-label {
+  color: var(--app-accent-color, #60a5fa);
+}
+
+.chain-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chain-target-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--app-accent-color, #60a5fa) 45%, var(--border, #3e3e47));
+  background: color-mix(in srgb, var(--app-accent-color, #60a5fa) 8%, var(--surface, transparent));
+  color: var(--fg, var(--app-text));
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.chain-target-card:hover {
+  border-style: solid;
+  border-color: var(--app-accent-color, #60a5fa);
+  background: color-mix(in srgb, var(--app-accent-color, #60a5fa) 15%, var(--surface, transparent));
+}
+
+.chain-card-arrow {
+  color: var(--app-accent-color, #60a5fa);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.chain-card-name {
+  word-break: break-word;
+  line-height: 1.35;
 }
 </style>
